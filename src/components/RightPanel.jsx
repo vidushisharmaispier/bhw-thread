@@ -1,0 +1,283 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useStore, activeAcc, imageRefs } from "../store.js";
+import {
+  BLOCK_DEFS, BLOCK_LABEL, XF_FONTS, DIVIDER_STYLES, CTA_STYLES, TONES,
+  compileBlock, makeCtx, createBlockData, readAndCompressImage, imgStatus, clone
+} from "../lib/core.js";
+import {
+  Field, Row, TextInput, TextArea, Select, Seg, Check, Range, ColorToken, ListEditor,
+  ImageSource, WidthControl, GridEditor, Logo
+} from "./controls.jsx";
+
+const ALIGN = [["LEFT", "Left"], ["CENTER", "Center"], ["RIGHT", "Right"]];
+const FONT_OPTS = [["", "Account default"], ...XF_FONTS.map(f => [f, f])];
+
+function More({ children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="adv" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary>More options</summary>
+      <div className="adv-body">{children}</div>
+    </details>
+  );
+}
+
+function SubCard({ title, onUp, onDown, onDup, onDel, children }) {
+  return (
+    <div className="sub-card">
+      <div className="sub-card-head">{title}
+        <span className="acts">
+          {onUp && <button className="mini-btn" onClick={onUp}>↑</button>}
+          {onDown && <button className="mini-btn" onClick={onDown}>↓</button>}
+          {onDup && <button className="mini-btn" title="Duplicate" onClick={onDup}>⧉</button>}
+          {onDel && <button className="mini-btn del" onClick={onDel}>✕</button>}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+const swap = (arr, i, j) => { if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
+
+function BlockForm({ b, acc }) {
+  const st = useStore.getState;
+  const up = (fn, coalesce = true) => st().updateBlock(b.id, fn, coalesce);
+  const set = key => v => up(d => { d[key] = v; });
+  const setNow = key => v => up(d => { d[key] = v; }, false);
+  const theme = acc.theme;
+
+  let main = null, more = null;
+  switch (b.type) {
+    case "heading":
+      main = <>
+        <Field label="Small label above (kicker)"><TextInput value={b.kicker} onChange={set("kicker")} placeholder="e.g. BHW MARKETPLACE" /></Field>
+        <Field label="Headline"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <Field label="Subtitle"><TextInput value={b.subtitle} onChange={set("subtitle")} /></Field>
+      </>;
+      more = <>
+        <Field label="Color style"><Seg value={b.gradient} onChange={setNow("gradient")} options={[[null, "Account"], [true, "Gradient"], [false, "Solid"]]} /></Field>
+        {(b.gradient === false || (b.gradient === null && !acc.style.gradient)) && <Field label="Solid color"><ColorToken value={b.color} onChange={setNow("color")} theme={theme} /></Field>}
+        <Range label="Size" value={Number(b.size)} min={4} max={7} format={v => `Size ${v}`} onChange={v => up(d => { d.size = String(v); })} />
+        <Row><Field label="Font"><Select value={b.font} onChange={setNow("font")} options={FONT_OPTS} /></Field><Field label="Align"><Select value={b.align} onChange={setNow("align")} options={ALIGN} /></Field></Row>
+      </>;
+      break;
+    case "paragraph":
+      main = <Field label="Text"><TextArea value={b.text} onChange={set("text")} rows={7} fmt primary theme={theme} /></Field>;
+      more = <>
+        <Field label="Align"><Seg value={b.align} onChange={setNow("align")} options={[...ALIGN, ["JUSTIFY", "Justify"]]} /></Field>
+        <Row>
+          <Field label="Font"><Select value={b.font} onChange={setNow("font")} options={FONT_OPTS} /></Field>
+          <Field label="Size"><Select value={b.size} onChange={setNow("size")} options={[["", "Account default"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"], ["6", "6"]]} /></Field>
+        </Row>
+        <Field label="Text color"><ColorToken value={b.color} onChange={setNow("color")} theme={theme} allowNone /></Field>
+        <div className="f-inline" style={{ gap: 14 }}><Check checked={b.bold} onChange={setNow("bold")} label="Bold" /><Check checked={b.italic} onChange={setNow("italic")} label="Italic" /></div>
+      </>;
+      break;
+    case "image":
+      main = <>
+        <Field label="Image"><ImageSource item={b} onPatch={(fn, co) => up(fn, co)} /></Field>
+        <WidthControl width={b.width} onChange={(v, co) => up(d => { d.width = v; }, co)} />
+        <Field label="Align"><Seg value={b.align} onChange={setNow("align")} options={ALIGN} /></Field>
+        <Field label="Caption"><TextInput value={b.caption} onChange={set("caption")} /></Field>
+      </>;
+      more = <>
+        <Field label="Link when clicked (optional)"><TextInput value={b.link} onChange={set("link")} placeholder="https://… or @telegram" /></Field>
+        <Check checked={b.frame} onChange={setNow("frame")} label="Show in a browser-style frame" />
+        <div className="hint">Tip: select the image on the post and drag its corner handle to resize.</div>
+      </>;
+      break;
+    case "gallery": {
+      const addFiles = async e => {
+        const files = [...e.target.files]; e.target.value = "";
+        const items = [];
+        for (const f of files) items.push({ localData: await readAndCompressImage(f), url: "", attachId: "", useAttach: false, caption: "" });
+        up(d => { d.items.push(...items); }, false);
+      };
+      main = <>
+        <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <Row>
+          <Field label="Layout"><Select value={b.layout} onChange={setNow("layout")} options={[["2col", "2 columns"], ["3col", "3 columns"], ["stack", "Stacked full width"], ["spoiler", "Inside a spoiler"]]} /></Field>
+          <Range label="Thumb width" value={b.thumbWidth} min={120} max={420} step={10} format={v => `${v}px`} onChange={set("thumbWidth")} />
+        </Row>
+        <div className="f-sec">Images ({b.items.length})</div>
+        {b.items.map((it, i) => (
+          <SubCard key={i} title={`Image ${i + 1}`} onUp={() => up(d => swap(d.items, i, i - 1), false)} onDown={() => up(d => swap(d.items, i, i + 1), false)} onDel={() => up(d => { d.items.splice(i, 1); }, false)}>
+            <ImageSource item={it} onPatch={(fn, co) => up(d => fn(d.items[i]), co)} />
+            <TextInput className="inp" value={it.caption} placeholder="Caption (optional)" onChange={v => up(d => { d.items[i].caption = v; })} />
+          </SubCard>
+        ))}
+        <div className="f-inline">
+          <label className="btn btn-sm file-btn">⬆ Upload images<input type="file" accept="image/*" multiple onChange={addFiles} /></label>
+          <button className="btn btn-sm" onClick={() => { const u = prompt("Image URL"); if (u) up(d => { d.items.push({ localData: "", url: u.trim(), attachId: "", useAttach: false, caption: "" }); }, false); }}>＋ Add URL</button>
+        </div>
+      </>;
+      break;
+    }
+    case "comparison":
+      main = <>
+        <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <GridEditor headers={b.headers} rows={b.rows} onChange={(fn, co = true) => up(fn, co)} />
+        <div className="hint">Type ✔ / yes or ✘ / no in a cell to show colored check marks.</div>
+      </>;
+      more = <Field label="Highlighted column"><Select value={b.highlightCol} number onChange={setNow("highlightCol")} options={[[-1, "None"], ...b.headers.map((h, i) => [i, h || `Column ${i + 1}`]).slice(1)]} /></Field>;
+      break;
+    case "pricing":
+      main = <>
+        <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <div className="f-sec">Packages ({b.tiers.length})</div>
+        {b.tiers.map((tr, i) => {
+          const t = key => v => up(d => { d.tiers[i][key] = v; });
+          return (
+            <SubCard key={i} title={tr.name || `Package ${i + 1}`} onUp={() => up(d => swap(d.tiers, i, i - 1), false)} onDown={() => up(d => swap(d.tiers, i, i + 1), false)}
+              onDup={() => up(d => { d.tiers.splice(i + 1, 0, clone(d.tiers[i])); }, false)} onDel={() => up(d => { d.tiers.splice(i, 1); }, false)}>
+              <Row><Field label="Name"><TextInput value={tr.name} onChange={t("name")} /></Field><Field label="Price"><TextInput value={tr.price} onChange={t("price")} /></Field></Row>
+              <Field label="Included (one per line or comma separated)"><TextArea value={tr.details} onChange={t("details")} rows={3} /></Field>
+              <Row><Field label="Button text"><TextInput value={tr.ctaText} onChange={t("ctaText")} /></Field><Field label="Button link"><TextInput value={tr.ctaUrl} onChange={t("ctaUrl")} placeholder="URL or @telegram" /></Field></Row>
+              <Check checked={tr.featured} onChange={v => up(d => { d.tiers[i].featured = v; }, false)} label="★ Highlight as most popular" />
+            </SubCard>
+          );
+        })}
+        <button className="btn btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => up(d => { d.tiers.push({ name: "New package", price: "$0", details: "", ctaText: "Order now", ctaUrl: "", featured: false }); }, false)}>＋ Add package</button>
+      </>;
+      more = <>
+        <Field label="Layout"><Select value={b.layout} onChange={setNow("layout")} options={[["", `Account default (${acc.style.pricingLayout})`], ["columns", "Side-by-side columns"], ["stacked", "Stacked rows"]]} /></Field>
+        <Field label="Note under table"><TextInput value={b.note} onChange={set("note")} placeholder="e.g. Custom bulk quotes available. PM us" /></Field>
+      </>;
+      break;
+    case "features":
+      main = <>
+        <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <ListEditor items={b.items} onChange={v => up(d => { d.items = v; })} placeholder="Feature, or 'Title: detail'" addLabel="Add feature" />
+      </>;
+      more = <Field label="Layout"><Select value={b.layout} onChange={setNow("layout")} options={[["", `Account default (${acc.style.featuresLayout})`], ["grid", "2-column grid"], ["spec", "Spec sheet ✔"], ["numbered", "Numbered 01 02"], ["list", "Simple list ▸"]]} /></Field>;
+      break;
+    case "service":
+      main = <>
+        <Row><Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field><Field label="Price (optional)"><TextInput value={b.price} onChange={set("price")} placeholder="from $49" /></Field></Row>
+        <Field label="Description"><TextArea value={b.description} onChange={set("description")} rows={4} fmt theme={theme} /></Field>
+        <Field label="Bullet points"><ListEditor items={b.bullets} onChange={v => up(d => { d.bullets = v; })} placeholder="What's included" addLabel="Add bullet" /></Field>
+      </>;
+      more = <>
+        <Field label="Icon"><TextInput value={b.icon} onChange={set("icon")} />
+          <div className="preset-row">{["◈", "★", "⚡", "🚀", "✔", "🔥", "💎", "📈", "🛡", "⏱"].map(ic => <button key={ic} className="btn btn-xs" onClick={() => up(d => { d.icon = ic; }, false)}>{ic}</button>)}</div>
+        </Field>
+        <Field label="Image (optional)"><Seg value={b.layout} onChange={setNow("layout")} options={[["card", "Image on top"], ["split", "Image left"]]} /></Field>
+        <ImageSource item={b.image} onPatch={(fn, co) => up(d => fn(d.image), co)} />
+      </>;
+      break;
+    case "highlight":
+      main = <>
+        <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <Field label="Text"><TextArea value={b.text} onChange={set("text")} rows={4} fmt theme={theme} /></Field>
+        <Field label="Tone"><Seg value={b.tone} onChange={setNow("tone")} options={Object.entries(TONES).map(([k, v]) => [k, v.label])} /></Field>
+      </>;
+      more = <Field label="Style"><Seg value={b.variant} onChange={setNow("variant")} options={[["box", "Box"], ["quote", "Quote"], ["banner", "Banner"]]} /></Field>;
+      break;
+    case "cta":
+      main = <>
+        <Field label="Button text"><TextInput value={b.label} onChange={set("label")} primary /></Field>
+        <Field label="Link"><TextInput value={b.url} onChange={set("url")} placeholder="https://… or @telegramhandle" /></Field>
+        <Field label="Small text under button"><TextInput value={b.subtext} onChange={set("subtext")} /></Field>
+      </>;
+      more = <Field label="Button style"><Select value={b.style} onChange={setNow("style")} options={[["", `Account default (${CTA_STYLES[acc.style.cta] || acc.style.cta})`], ...Object.entries(CTA_STYLES)]} /></Field>;
+      break;
+    case "divider":
+      main = <Field label="Style"><Select value={b.style} onChange={setNow("style")} options={[["", `Account default (${DIVIDER_STYLES[acc.style.divider] || acc.style.divider})`], ...Object.entries(DIVIDER_STYLES)]} /></Field>;
+      break;
+    case "spacer":
+      main = <Range label="Height" value={b.lines} min={1} max={8} format={v => `${v} line(s)`} onChange={set("lines")} />;
+      break;
+    case "spoiler":
+      main = <>
+        <Field label="Spoiler title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <Field label="Hidden content"><TextArea value={b.content} onChange={set("content")} rows={8} fmt theme={theme} /></Field>
+      </>;
+      more = <Field label="Image URL inside (optional)"><TextInput value={b.imageUrl} onChange={set("imageUrl")} /></Field>;
+      break;
+    case "quote":
+      main = <>
+        <Field label="Quote text"><TextArea value={b.text} onChange={set("text")} rows={4} fmt primary theme={theme} /></Field>
+        <Field label="Author / source (optional)"><TextInput value={b.author} onChange={set("author")} /></Field>
+      </>;
+      more = <Field label="Align"><Seg value={b.align} onChange={setNow("align")} options={[["LEFT", "Left"], ["CENTER", "Center"]]} /></Field>;
+      break;
+    case "custom":
+      main = <>
+        <Field label="Section name"><TextInput value={b.name} onChange={set("name")} /></Field>
+        <Field label="BBCode"><TextArea value={b.bbcode} onChange={set("bbcode")} rows={14} mono fmt primary theme={theme} /></Field>
+        <div className="hint">Anything XenForo 2 supports works here: TABLE, SPOILER, ISPOILER, LIST, CODE, MEDIA, ATTACH…</div>
+      </>;
+      break;
+    default:
+  }
+
+  const copyBB = () => {
+    const bb = compileBlock(b, makeCtx(acc, false)).replace(/​/g, "");
+    navigator.clipboard.writeText(bb).then(() => st().toast("Section BBCode copied"));
+  };
+  const toCustom = () => {
+    const bb = compileBlock(b, makeCtx(acc, true)).replace(/​/g, "");
+    st().doc(a => { const i = a.blocks.findIndex(x => x.id === b.id); a.blocks[i] = createBlockData("custom", { id: b.id, name: `${BLOCK_LABEL[b.type]} (custom)`, bbcode: bb }); });
+  };
+
+  return <>
+    {main}
+    <More>
+      {more}
+      <div className="f-inline" style={{ flexWrap: "wrap" }}>
+        <button className="btn btn-sm" onClick={() => st().moveBlock(b.id, -1)}>↑ Up</button>
+        <button className="btn btn-sm" onClick={() => st().moveBlock(b.id, 1)}>↓ Down</button>
+        <button className="btn btn-sm" onClick={() => st().duplicateBlock(b.id)}>⧉ Duplicate</button>
+        <button className="btn btn-sm btn-danger" onClick={() => st().deleteBlock(b.id)}>✕ Delete</button>
+      </div>
+      <div className="f-inline" style={{ flexWrap: "wrap" }}>
+        <button className="btn btn-sm" onClick={copyBB}>📋 Copy section BBCode</button>
+        {b.type !== "custom" && <button className="btn btn-sm" title="Turn this section into raw BBCode you can edit freely" onClick={toCustom}>&lt;/&gt; Convert to custom BBCode</button>}
+      </div>
+    </More>
+  </>;
+}
+
+function Empty({ acc }) {
+  const local = imageRefs(acc).filter(r => imgStatus(r.item) === "local").length;
+  const st = useStore.getState;
+  return <>
+    <div className="right-empty">
+      <div className="big">👆</div>
+      <h4>Click a section to edit it</h4>
+      <p>Its settings open here. Hover a section to move, copy or delete it.</p>
+    </div>
+    <div className="thread-summary-card">
+      <Logo acc={acc} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 800 }}>{acc.name}</div>
+        <div style={{ display: "flex", gap: 4, marginTop: 4 }}>{["primary", "secondary", "accent"].map(k => <span key={k} className="dot" style={{ background: acc.theme[k], width: 12, height: 12 }} />)}</div>
+      </div>
+      <button className="btn btn-sm" onClick={() => st().openModal("branding")}>Edit branding</button>
+    </div>
+    {local > 0 && <div className="notice warn">{local} image(s) still need a hosted link before you post. Fix them in Export BBCode.</div>}
+  </>;
+}
+
+export default function RightPanel() {
+  const acc = useStore(activeAcc);
+  const selectedId = useStore(s => s.selectedId);
+  const b = selectedId ? acc.blocks.find(x => x.id === selectedId) : null;
+  const bodyRef = useRef(null);
+  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [selectedId]);
+  const def = b && BLOCK_DEFS.find(d => d.type === b.type);
+  return (
+    <aside className="right-pane">
+      <div className="right-head">
+        {b ? <>
+          <div className="rt"><span className="ic">{def?.icon}</span>{BLOCK_LABEL[b.type]}</div>
+          <button className="btn btn-xs" title="Deselect (Esc)" onClick={() => useStore.getState().select(null)}>✕ Done</button>
+        </> : <div className="rt">Settings</div>}
+      </div>
+      <div className="right-body" ref={bodyRef}>
+        {b ? <BlockForm key={b.id} b={b} acc={acc} /> : <Empty acc={acc} />}
+      </div>
+    </aside>
+  );
+}
