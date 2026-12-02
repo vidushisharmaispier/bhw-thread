@@ -1,0 +1,22 @@
+{
+  "functions": {
+    "api/generate.js": {
+      "maxDuration": 120
+    },
+    "api/analyze.js": {
+      "maxDuration": 90
+    },
+    "api/regenerate.js": {
+      "maxDuration": 60
+    },
+    "api/fetch-thread.js": {
+      "maxDuration": 30
+    },
+    "api/quick.js": {
+      "maxDuration": 90
+    },
+    "api/health.js": {
+      "maxDuration": 10
+    }
+  }
+}

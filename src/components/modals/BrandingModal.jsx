@@ -5,16 +5,17 @@ import {
   analyzeImagesForPalette, analyzeBBCodeStyle, hexToRgb, isHex, fixHex
 } from "../../lib/core.js";
 import { Logo } from "../controls.jsx";
+import { GRAPHIC_STYLES } from "../../lib/graphics.js";
 import Modal from "./Modal.jsx";
 
 const opts = o => o.map(([v, l]) => <option key={v} value={v}>{l}</option>);
 
 export default function BrandingModal() {
   const accounts = useStore(s => s.data.accounts);
-  const activeId = useStore(s => s.data.activeAccountId);
+  const activeId = useStore(s => s.modalArg || s.data.activeAccountId);
   const st = useStore.getState;
   const [editId, setEditId] = useState(activeId);
-  const load = id => { const a = accounts.find(x => x.id === id); return clone({ ...brandingOf(a), prevImages: a.prevImages || [] }); };
+  const load = id => { const a = accounts.find(x => x.id === id); return clone({ ...brandingOf(a), prevImages: a.prevImages || [], mascots: a.mascots || [] }); };
   const [t, setT] = useState(() => load(activeId));
   const [analysis, setAnalysis] = useState(null);
   const [status, setStatus] = useState("");
@@ -98,6 +99,22 @@ export default function BrandingModal() {
           </div>
         ))}
       </div>
+
+      <div className="f-sec">Thread graphics</div>
+      <div className="row-2">
+        <div className="f-group"><label>Graphic style</label>
+          <select value={t.style.graphics || "poster"} onChange={sty("graphics")}>{opts(Object.entries(GRAPHIC_STYLES))}</select>
+        </div>
+        <div className="f-group"><label>Mascot / character images <span className="hint">transparent PNG works best (up to 6 poses)</span></label>
+          <input type="file" accept="image/png,image/webp,image/*" multiple style={{ fontSize: 12 }} onChange={async e => {
+            const files = [...e.target.files]; e.target.value = "";
+            const out = []; for (const f of files) out.push(await readAndCompressImage(f, 900, 0.92));
+            upd(y => { y.mascots = [...(y.mascots || []), ...out].slice(0, 6); });
+          }} />
+        </div>
+      </div>
+      <div className="prev-thumbs">{(t.mascots || []).map((src, i) => <div className="prev-thumb-item" key={i}><img src={src} alt="" style={{ objectFit: "contain", background: "repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0/12px 12px" }} /><button onClick={() => upd(y => { y.mascots.splice(i, 1); })}>✕</button></div>)}</div>
+      {!(t.mascots || []).length && <div className="hint">No mascot yet: posters use the logo as a badge. Upload your character (pointing, holding a mug…) for the full poster look.</div>}
 
       <div className="f-sec">Typography & layout style</div>
       <div className="row-3">

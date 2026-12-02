@@ -3,6 +3,7 @@ import { useStore, activeAcc } from "../store.js";
 import { BLOCK_LABEL, compileBlock, makeCtx, renderBBCode, escapeHtml, readAndCompressImage, createBlockData } from "../lib/core.js";
 import { dnd, hasFiles, clearDropMarkers } from "../lib/dnd.js";
 import { UserCell, today } from "./PostChrome.jsx";
+import { RegenTitle, GenReport } from "./AiTools.jsx";
 
 function blockHTML(b, ctxAcc) {
   if (b.type === "spacer") return `<div style="height:${(Number(b.lines) || 1) * 1.5}em;display:flex;align-items:center;justify-content:center;"><span class="hint" style="opacity:.55;font-size:10.5px;">↕ spacing · ${b.lines} line(s)</span></div>`;
@@ -158,6 +159,7 @@ export default function Canvas() {
     <section className="canvas-pane">
       <div className="canvas-head">
         <input className="title-input" placeholder="Thread title" value={acc.threadTitle || ""} onChange={e => st().setThreadTitle(e.target.value)} />
+        <RegenTitle />
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <span className="hint">{acc.blocks.length ? `${acc.blocks.length} section${acc.blocks.length === 1 ? "" : "s"}` : ""}</span>
           <button className="btn btn-sm btn-ghost" title={previewTheme === "light" ? "Preview in dark mode" : "Preview in light mode"} onClick={() => st().togglePreviewTheme()}>{previewTheme === "light" ? "🌙" : "☀️"}</button>
@@ -178,6 +180,7 @@ export default function Canvas() {
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFileOver(false); }}
         onDrop={dropAtEnd}
         onClick={e => { if (!e.target.closest(".blk") && !e.target.closest("button") && selectedId) st().select(null); }}>
+        <GenReport />
         <article className="bhw-post-card">
           <UserCell acc={acc} />
           <div className="bhw-content-cell">

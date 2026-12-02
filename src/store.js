@@ -3,10 +3,12 @@ import { immer } from "zustand/middleware/immer";
 import {
   createBlockData, normalizeBlock, normalizeState, freshState, normalizeLibEntry, clone, uid,
   exportBBCode, imgStatus, contentKey, brandingOf, BRANDING_KEYS, defaultStyle,
-  SEED_ACCOUNTS, SEED_BRANDING, SEED_VERSION, PRESET_THEMES
+  SEED_ACCOUNTS, SEED_BRANDING, SEED_VERSION, SEED_SERVICES, PRESET_THEMES, normalizeService
 } from "./lib/core.js";
 import { kvGet, kvSet } from "./lib/storage.js";
-import { dbReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage } from "./lib/supabase.js";
+import { parseCompetitorUrl } from "./lib/research.js";
+import { apiFetchThread, apiAnalyze, apiHealth } from "./lib/api.js";
+import { dbReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
 
 export const activeAcc = s => s.data.accounts.find(a => a.id === s.data.activeAccountId) || s.data.accounts[0];
 
@@ -30,6 +32,13 @@ function applySeed(data) {
       acc.logo = br.logo;
       acc.theme = { ...br.theme };
       acc.style = { ...acc.style, ...br.style };
+      acc.brandingUpdatedAt = new Date().toISOString();
+    }
+    // v4: premium poster graphics as the default style (your JessiPinkme thread style)
+    if (from < 4 && !acc.style.graphics) acc.style = { ...acc.style, graphics: "poster" };
+    // v3: services from your account sheet (only if the account has none yet)
+    if (from < 3 && !(acc.services || []).length && SEED_SERVICES[acc.slot]?.length) {
+      acc.services = SEED_SERVICES[acc.slot].map(normalizeService);
       acc.brandingUpdatedAt = new Date().toISOString();
     }
   });
@@ -57,6 +66,7 @@ function locate(acc, ref) {
 export const useStore = create(immer((set, get) => ({
   ready: false,
   data: null,
+  view: (() => { try { const v = sessionStorage.getItem("bhw.view"); return ["dashboard","research","generator","accounts","builder","saved"].includes(v) ? v : "builder"; } catch { return "builder"; } })(), // remembered across page refreshes
   selectedId: null,
   modal: null,
   leftTab: "elements",
@@ -65,6 +75,11 @@ export const useStore = create(immer((set, get) => ({
   canRedo: false,
   saving: false,
   aiVariant: 0,
+  aiReady: null,          // null = checking, true/false = whether the server has an AI key
+  aiInfo: null,           // { provider, label, model, keyEnv } from /api/health (never the key)
+  aiLimit: null,          // last quota / rate-limit error from the AI provider
+  competitors: [],        // competitor threads (database when connected, otherwise this browser)
+  lastGen: null,          // info about the last AI generation (copy check, notes)
 
   // ================= init / persistence =================
   init: async () => {
@@ -76,7 +91,100 @@ export const useStore = create(immer((set, get) => ({
     set(s => { s.data = data; s.ready = true; });
     get().refreshUndo();
     if (dbReady) get().syncDb(true);
+    set(s => { s.competitors = data.competitors || []; });
+    get().loadCompetitors();
+    apiHealth().then(h => set(s => { s.aiReady = !!h.ai; s.aiModel = h.model; s.aiInfo = { provider: h.provider, label: h.label, model: h.model, keyEnv: h.keyEnv }; }))
+      .catch(() => set(s => { s.aiReady = false; s.aiInfo = null; }));
+    if (typeof window !== "undefined" && !window.__aiLimitHook) {
+      window.__aiLimitHook = true;
+      window.addEventListener("ai-limit", ev => set(s => { s.aiLimit = { ...ev.detail, at: Date.now() }; }));
+    }
   },
+  clearAiLimit: () => set(s => { s.aiLimit = null; }),
+
+  // ================= competitor research =================
+  loadCompetitors: async () => {
+    if (!dbReady) return;
+    try { const rows = await dbListCompetitors(); set(s => { s.competitors = rows; }); }
+    catch (e) { console.warn("Competitors:", e.message); }
+  },
+  _saveCompetitorsLocal: () => { if (!dbReady) set(s => { s.data.competitors = clone(s.competitors); }); },
+  addCompetitorUrls: async text => {
+    const lines = String(text || "").split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+    const added = [], skipped = [];
+    const seen = new Set(get().competitors.map(c => c.url_normalized));
+    for (const line of lines) {
+      const p = parseCompetitorUrl(line);
+      if (!p.ok) { skipped.push({ url: line, reason: p.error }); continue; }
+      if (seen.has(p.normalized)) { skipped.push({ url: line, reason: "Already in your list" }); continue; }
+      seen.add(p.normalized);
+      const row = { url: p.url, url_normalized: p.normalized, site: p.site, status: "pending", title: null, error: null, raw_content: null, analysis: null };
+      try {
+        const saved = dbReady ? await dbInsertCompetitor(row) : { ...row, id: uid("c"), created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+        set(s => { s.competitors.unshift(saved); });
+        added.push(saved);
+      } catch (e) { skipped.push({ url: line, reason: e.message }); }
+    }
+    get()._saveCompetitorsLocal();
+    return { added, skipped };
+  },
+  updateCompetitor: async (id, patch) => {
+    if (patch.url) {
+      const p = parseCompetitorUrl(patch.url);
+      if (!p.ok) throw new Error(p.error);
+      if (get().competitors.some(c => c.id !== id && c.url_normalized === p.normalized)) throw new Error("Another saved URL already points to this thread");
+      patch = { ...patch, url: p.url, url_normalized: p.normalized, site: p.site };
+    }
+    const saved = dbReady ? await dbUpdateCompetitor(id, patch) : { ...get().competitors.find(c => c.id === id), ...patch, updated_at: new Date().toISOString() };
+    set(s => { const i = s.competitors.findIndex(c => c.id === id); if (i >= 0) s.competitors[i] = saved; });
+    get()._saveCompetitorsLocal();
+    return saved;
+  },
+  deleteCompetitor: async id => {
+    if (dbReady) await dbDeleteCompetitor(id);
+    set(s => { s.competitors = s.competitors.filter(c => c.id !== id); });
+    get()._saveCompetitorsLocal();
+  },
+  // fetch (if needed) + AI analysis
+  analyzeCompetitor: async id => {
+    let c = get().competitors.find(x => x.id === id);
+    if (!c) return;
+    const upd = patch => get().updateCompetitor(id, patch);
+    try {
+      await upd({ status: "analyzing", error: null });
+      let raw = c.raw_content;
+      if (!raw || (!raw.text && !raw.html)) {
+        const f = await apiFetchThread(c.url);
+        if (f.needsCapture) { await upd({ status: "needs_capture", error: f.reason }); return { needsCapture: true, reason: f.reason }; }
+        raw = f;
+        await upd({ raw_content: raw, title: raw.title || c.title });
+      }
+      const { analysis } = await apiAnalyze({ url: c.url, title: raw.title || c.title, text: raw.text, html: raw.html, metrics: { ...(raw.metrics || {}), imageSizes: (raw.images || []).slice(0, 12).map(i => i.width && i.height ? `${i.width}x${i.height}` : "?") } });
+      await upd({ status: "analyzed", analysis, title: c.title || raw.title || analysis.title || null, error: null });
+      return { ok: true };
+    } catch (e) {
+      try { await upd({ status: "failed", error: e.message }); } catch {}
+      throw e;
+    }
+  },
+  // content captured from the browser button or pasted by hand
+  saveCapture: async payload => {
+    const p = parseCompetitorUrl(payload.url || "");
+    let c = p.ok ? get().competitors.find(x => x.url_normalized === p.normalized) : null;
+    const raw = { title: payload.title || "", text: payload.text || "", html: payload.html || "", images: payload.images || [], metrics: payload.metrics || {} };
+    if (!c) {
+      if (p.ok) { const r = await get().addCompetitorUrls(p.url); c = r.added[0] || get().competitors.find(x => x.url_normalized === p.normalized); }
+      else {
+        const row = { url: payload.url || "(pasted content)", url_normalized: "manual:" + uid("m"), site: "manual", status: "pending", title: payload.title || "Pasted thread", raw_content: null, analysis: null };
+        const saved = dbReady ? await dbInsertCompetitor(row) : { ...row, id: uid("c"), created_at: new Date().toISOString() };
+        set(s => { s.competitors.unshift(saved); });
+        c = saved;
+      }
+    }
+    await get().updateCompetitor(c.id, { raw_content: raw, title: raw.title || c.title, status: "pending", error: null });
+    return c.id;
+  },
+  setView: v => set(s => { s.view = v; }),
 
   // ================= toasts =================
   toast: (msg, opts = {}) => {
@@ -87,7 +195,8 @@ export const useStore = create(immer((set, get) => ({
   dismissToast: id => set(s => { s.toasts = s.toasts.filter(t => t.id !== id); }),
 
   // ================= ui =================
-  openModal: (modal) => set(s => { s.modal = modal; }),
+  modalArg: null,
+  openModal: (modal, arg = null) => set(s => { s.modal = modal; s.modalArg = arg; }),
   closeModal: () => set(s => { s.modal = null; }),
   setLeftTab: t => set(s => { s.leftTab = t; }),
   select: id => set(s => { s.selectedId = id; }),
@@ -197,12 +306,25 @@ export const useStore = create(immer((set, get) => ({
   setThreadTitle: t => get().doc(acc => { acc.threadTitle = t; }, true),
   setManual: val => get().doc(acc => { acc.manualBBCode = val; }),
   clearThread: () => get().doc((acc, s) => { acc.blocks = []; s.selectedId = null; }),
-  newThread: () => get().doc((acc, s) => { acc.blocks = []; acc.threadTitle = ""; acc.manualBBCode = null; acc.currentLibId = null; s.selectedId = null; }),
+  newThread: () => get().doc((acc, s) => { acc.blocks = []; acc.threadTitle = ""; acc.manualBBCode = null; acc.currentLibId = null; acc.origin = "manual"; s.selectedId = null; }),
+  applyAiThread: (res, ctx) => {
+    get().flushHistory();
+    get().doc((acc, s) => {
+      acc.blocks = res.blocks.map(normalizeBlock).filter(Boolean);
+      acc.threadTitle = res.threadTitle || acc.threadTitle;
+      acc.manualBBCode = null; acc.currentLibId = null; acc.origin = "ai";
+      acc.genContext = ctx;
+      s.selectedId = null;
+      s.view = "builder";
+      s.lastGen = { notes: res.notes || "", overlaps: res.overlaps || [], at: Date.now() };
+    });
+  },
   applyGenerated: (out, mode, form) => {
     get().flushHistory();
     get().doc((acc, s) => {
       if (mode === "append") acc.blocks.push(...out.blocks);
       else { acc.blocks = out.blocks; acc.manualBBCode = null; acc.currentLibId = null; }
+      acc.origin = "ai";
       if (!acc.threadTitle || mode !== "append") acc.threadTitle = out.threadTitle;
       if (form.contact && !acc.contact) acc.contact = form.contact;
       acc.lastForm = { ...form };
@@ -259,7 +381,7 @@ export const useStore = create(immer((set, get) => ({
         s.data.library.unshift(entry);
       }
       Object.assign(entry, {
-        title: name, isTemplate: !!isTemplate, blocks: clone(acc.blocks), threadTitle: acc.threadTitle,
+        title: name, isTemplate: !!isTemplate, status: acc.origin === "ai" ? "generated" : (entry.status || "draft"), blocks: clone(acc.blocks), threadTitle: acc.threadTitle,
         bbcode: exportBBCode(acc).bbcode, accountName: acc.name, accountSlot: acc.slot, updatedAt: now, synced: false
       });
       acc.currentLibId = entry.id;
@@ -300,9 +422,33 @@ export const useStore = create(immer((set, get) => ({
       a.threadTitle = entry.threadTitle || "";
       a.manualBBCode = null;
       a.currentLibId = (!asTemplate && entry.accountSlot === a.slot) ? entry.id : null;
+      a.origin = asTemplate ? "manual" : (entry.status === "generated" ? "ai" : "manual");
       s.selectedId = null;
     });
     get().toast(asTemplate ? `New thread from "${entry.title}"` : `Opened "${entry.title}"`);
+  },
+  duplicateLibEntry: async id => {
+    const src = get().data.library.find(x => x.id === id);
+    if (!src) return;
+    const now = new Date().toISOString();
+    const copy = normalizeLibEntry({ ...clone(src), id: uid("t"), title: `${src.title} (copy)`, createdAt: now, updatedAt: now, synced: false });
+    set(s => { s.data.library.unshift(copy); });
+    if (dbReady) {
+      try { await dbUpsertThread(copy); set(s => { const e = s.data.library.find(x => x.id === copy.id); if (e) e.synced = true; }); }
+      catch (e) { get().toast("Database: " + e.message, { err: true }); }
+    }
+    get().toast(`Duplicated "${src.title}"`);
+  },
+  // open a saved thread from any page (switches to its account first)
+  openFromLibrary: async (id, asTemplate = false) => {
+    const e = get().data.library.find(x => x.id === id);
+    if (!e) return;
+    if (!asTemplate) {
+      const acc = get().data.accounts.find(a => a.slot === e.accountSlot);
+      if (acc && acc.id !== get().data.activeAccountId) get().switchAccount(acc.id);
+    }
+    await get().openLibEntry(e, asTemplate);
+    set(s => { s.view = "builder"; });
   },
   toggleTemplate: async id => {
     set(s => { const e = s.data.library.find(x => x.id === id); if (e) { e.isTemplate = !e.isTemplate; e.updatedAt = new Date().toISOString(); e.synced = false; } });
@@ -372,3 +518,5 @@ useStore.subscribe((s, prev) => {
   }, 300);
 });
 window.addEventListener("beforeunload", () => { if (saveT) { clearTimeout(saveT); kvSet("state", JSON.stringify(useStore.getState().data)); } });
+// keep the open page after a refresh (per browser tab)
+useStore.subscribe(s => { try { sessionStorage.setItem("bhw.view", s.view); } catch {} });

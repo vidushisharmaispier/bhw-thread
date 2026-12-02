@@ -31,6 +31,7 @@ export const BLOCK_DEFS = [
   { type: "spacer",     icon: "↕",   label: "Spacing" },
   { type: "spoiler",    icon: "▸",   label: "Spoiler" },
   { type: "quote",      icon: "❝",   label: "Quote" },
+  { type: "faq",        icon: "?",   label: "FAQ" },
   { type: "custom",     icon: "</>", label: "Custom BBCode" }
 ];
 
@@ -46,7 +47,7 @@ export function escapeHtml(str) { return String(str ?? "").replace(/&/g, "&amp;"
 export function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 export function defaultStyle() {
-  return { headingFont: "Georgia", bodyFont: "Verdana", bodySize: "4", divider: "prism", cta: "block", gradient: true, pricingLayout: "columns", featuresLayout: "grid" };
+  return { headingFont: "Georgia", bodyFont: "Verdana", bodySize: "4", divider: "prism", cta: "block", gradient: true, pricingLayout: "columns", featuresLayout: "grid", graphics: "poster" };
 }
 
 export function defaultAccount(idx, name, theme) {
@@ -61,7 +62,8 @@ export function defaultAccount(idx, name, theme) {
     blocks: [],
     manualBBCode: null,
     saved: [],
-    lastForm: null
+    lastForm: null,
+    services: []
   };
 }
 
@@ -103,6 +105,8 @@ export function createBlockData(type, overrides = {}) {
       return { ...base, text: "Highlight a key message or summary inside a native BHW quote box.", author: "", align: "CENTER", ...overrides };
     case "spacer":
       return { ...base, lines: 2, ...overrides };
+    case "faq":
+      return { ...base, title: "Frequently Asked Questions", layout: "spoilers", items: [{ q: "How do I order?", a: "Send us a message with the package you want." }], ...overrides };
     case "custom":
       return { ...base, name: "Custom section", bbcode: "[CENTER][B]Your custom BBCode[/B][/CENTER]", ...overrides };
     default:
@@ -119,6 +123,8 @@ export function normalizeBlock(raw) {
   delete merged.open;
   if (type === "gallery") merged.items = Array.isArray(merged.items) ? merged.items.map(it => ({ localData: "", url: "", attachId: "", useAttach: false, caption: "", ...it })) : [];
   if (type === "pricing") merged.tiers = Array.isArray(merged.tiers) ? merged.tiers.map(t => ({ name: "", price: "", details: "", ctaText: "", ctaUrl: "", featured: false, ...t })) : [];
+  if (type === "faq") merged.items = Array.isArray(merged.items) ? merged.items.map(it => ({ q: String(it?.q ?? ""), a: String(it?.a ?? "") })) : [];
+  if (type === "image" && merged.gen && typeof merged.gen !== "object") delete merged.gen;
   if (type === "features") merged.items = Array.isArray(merged.items) ? merged.items.map(String) : [];
   if (type === "service") { merged.bullets = Array.isArray(merged.bullets) ? merged.bullets.map(String) : []; merged.image = { localData: "", url: "", attachId: "", useAttach: false, ...(merged.image || {}) }; }
   if (type === "comparison") {
@@ -135,6 +141,8 @@ export function normalizeAccount(a, idx) {
   acc.theme = { ...d.theme, ...(a?.theme || {}) };
   acc.style = { ...defaultStyle(), ...(a?.style || {}) };
   acc.blocks = (Array.isArray(acc.blocks) ? acc.blocks : []).map(normalizeBlock).filter(Boolean);
+  acc.services = (Array.isArray(acc.services) ? acc.services : []).map(normalizeService);
+  acc.mascots = Array.isArray(acc.mascots) ? acc.mascots.filter(x => typeof x === "string" && x).slice(0, 6) : [];
   acc.saved = (Array.isArray(acc.saved) ? acc.saved : []).map(s => ({ ...s, blocks: (s.blocks || []).map(normalizeBlock).filter(Boolean) }));
   acc.prevImages = Array.isArray(acc.prevImages) ? acc.prevImages : [];
   if (acc.manualBBCode === undefined) acc.manualBBCode = null;
@@ -147,7 +155,7 @@ export function freshState() {
     activeAccountId: "acc_1",
     previewTheme: "dark",
     sheetUrl: "",
-    ai: { provider: "local", key: "", model: "", keys: {} },
+    ai: { provider: "local" },
     supabase: { url: "", key: "", bucket: "bhw-images", autoUpload: true },
     library: [],
     accounts: [1, 2, 3, 4].map(i => normalizeAccount(null, i))
@@ -161,6 +169,7 @@ export function normalizeLibEntry(e) {
     blocks: (e.blocks || []).map(normalizeBlock).filter(Boolean),
     threadTitle: e.threadTitle || "", bbcode: e.bbcode || "",
     createdAt: e.createdAt || new Date().toISOString(), updatedAt: e.updatedAt || new Date().toISOString(),
+    status: e.status === "generated" ? "generated" : "draft",
     synced: !!e.synced
   };
 }
@@ -170,9 +179,11 @@ export function normalizeState(s) {
   const accs = Array.isArray(s?.accounts) ? s.accounts : [];
   st.accounts = [1, 2, 3, 4].map(i => normalizeAccount(accs[i - 1], i));
   if (!st.accounts.some(a => a.id === st.activeAccountId)) st.activeAccountId = "acc_1";
-  st.ai = { provider: "local", key: "", model: "", keys: {}, ...(s?.ai || {}) };
+  // AI keys never live in the browser: drop any key saved by older versions
+  st.ai = { provider: s?.ai?.provider === "server" ? "server" : "local" };
   st.supabase = { url: "", key: "", bucket: "bhw-images", autoUpload: true, ...(s?.supabase || {}) };
   st.library = (Array.isArray(s?.library) ? s.library : []).map(normalizeLibEntry);
+  st.competitors = Array.isArray(s?.competitors) ? s.competitors : [];
   // older per-account "saved" lists move into the shared library
   st.accounts.forEach(a => {
     (a.saved || []).forEach(sv => st.library.push(normalizeLibEntry({ ...sv, accountSlot: a.slot, accountName: a.name, title: sv.name || sv.title })));
@@ -691,6 +702,16 @@ export function compileBlock(b, ctx) {
     case "spacer":
       return "​" + "\n".repeat(Math.max(0, (Number(b.lines) || 1) - 1));
 
+    case "faq": {
+      const items = (b.items || []).filter(it => (it.q || "").trim());
+      if (!items.length) return ctx.preview ? "[ICODE]FAQ: add questions[/ICODE]" : "";
+      const head = b.title?.trim() ? `[CENTER][FONT=Courier New][SIZE=2][COLOR=${t.primary}]— ${b.title.trim().toUpperCase()} —[/COLOR][/SIZE][/FONT][/CENTER]\n` : "";
+      if (b.layout === "list") {
+        return head + items.map(it => `[FONT=${bf}][SIZE=3][B][COLOR=${t.primary}]Q:[/COLOR] ${it.q.trim()}[/B]\n[COLOR=${t.accent}]A:[/COLOR] ${(it.a || "").trim()}[/SIZE][/FONT]`).join("\n\n");
+      }
+      return head + items.map(it => `[SPOILER="${bbAttr(it.q.trim())}"]\n${(it.a || "").trim()}\n[/SPOILER]`).join("\n");
+    }
+
     case "custom":
       return (b.bbcode || "").trim();
 
@@ -887,7 +908,7 @@ export function keyProblem(k) {
   return "";
 }
 
-export const BRANDING_KEYS = ["name", "rank", "userTitle", "logo", "contact", "website", "notes", "theme", "style", "prevUrls", "prevBBCode"];
+export const BRANDING_KEYS = ["name", "rank", "userTitle", "logo", "contact", "website", "notes", "theme", "style", "prevUrls", "prevBBCode", "services", "mascots"];
 
 export function brandingOf(acc) { const o = {}; BRANDING_KEYS.forEach(k => o[k] = clone(acc[k] ?? "")); return o; }
 
@@ -1012,7 +1033,7 @@ export const SEED_BRANDING = {
   4: { logo: "data:image/webp;base64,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", theme: { primary: "#FB6A27", secondary: "#0DA8AA", accent: "#FDCF46" }, style: { divider: "dots", cta: "pill" } }
 };
 
-export const SEED_VERSION = 2;
+export const SEED_VERSION = 4;
 
 export function parsePricing(text) {
   return String(text || "").split("\n").map(l => l.trim()).filter(Boolean).map(l => {
@@ -1153,7 +1174,7 @@ export const PALETTE_GROUPS = [
   ["Text", ["heading", "paragraph", "quote", "highlight"]],
   ["Sales", ["pricing", "features", "service", "comparison", "cta"]],
   ["Media", ["image", "gallery"]],
-  ["Layout", ["divider", "spacer", "spoiler", "custom"]]
+  ["Layout", ["divider", "spacer", "spoiler", "faq", "custom"]]
 ];
 
 export function blockSummary(b, acc) {
@@ -1173,6 +1194,7 @@ export function blockSummary(b, acc) {
     case "spacer": return `${b.lines} line(s)`;
     case "spoiler": return strip(b.title);
     case "quote": return strip(b.text);
+    case "faq": return `${b.items.length} question(s)`;
     case "custom": return b.name || strip(b.bbcode);
     default: return "";
   }
@@ -1193,3 +1215,40 @@ export function formImages(uploaded, imgUrls) {
   const urls = String(imgUrls || "").split(/\s+/).map(x => x.trim()).filter(x => /^https?:\/\//i.test(x)).map(u => ({ localData: "", url: u, attachId: "", useAttach: false, caption: "" }));
   return [...uploaded.map(x => ({ localData: x.localData || "", url: x.url || "", attachId: "", useAttach: false, caption: "" })), ...urls];
 }
+
+// =============================================================
+// ACCOUNT SERVICES (what each account sells — the AI may only use these)
+// =============================================================
+export const SERVICE_FIELDS = ["name", "threadUrl", "pricing", "offering", "discount", "tat", "description", "audience", "features"];
+export function normalizeService(s) {
+  const o = { id: s?.id || uid("svc") };
+  SERVICE_FIELDS.forEach(k => { o[k] = String(s?.[k] ?? "").trim(); });
+  return o;
+}
+export function createService(over = {}) { return normalizeService({ name: "New service", ...over }); }
+
+// From your account sheet (Dec 2026). KarmaLabs had no rows, so it starts empty.
+export const SEED_SERVICES = {
+  1: [
+    { name: "Telegram Ads account", threadUrl: "https://www.blackhatworld.com/seo/telegram-ads-account-for-sale-fresh-aged-bulk-deals-fast-delivery-verified-and-ready-to-use.1721158/",
+      pricing: "$89 per month", offering: "Telegram Ads accounts on a monthly rental basis", discount: "10% discount available", tat: "Account shared within 24 hours" },
+    { name: "Quora services", threadUrl: "https://www.blackhatworld.com/seo/rebel-phantom-quora-service-boost-your-brand-organic-growth-results-driven-brand-visibility.1781294/",
+      pricing: "Packages start from $30", offering: "Niche-specific question research and Quora brand mentions", discount: "Discount available for bulk orders", tat: "Depends on the order quantity" }
+  ],
+  2: [
+    { name: "Reddit posting and commenting", threadUrl: "https://www.blackhatworld.com/seo/are-you-sleeping-on-reddit-traffic-dominate-reddit-now-with-zenwolfs-reddit-agency-comments-posts-at-economical-pricing-bulk.1762673/",
+      pricing: "Packages start from $59", offering: "1 Reddit post + 3 comments", discount: "Discount available for bulk orders", tat: "7 days" }
+  ],
+  3: [],
+  4: [
+    { name: "Chrome extension installs", threadUrl: "https://www.blackhatworld.com/seo/jessipinkme-scale-your-chrome-extension-installs-boost-visibility-ranking-upto-100k-installs-fast-tat-90-days.1794414/",
+      pricing: "Packages start from $199", offering: "1k Chrome extension installs", discount: "Discount available for bulk orders", tat: "Depends on the order quantity" },
+    { name: "Reddit post ranking in Google forums", threadUrl: "https://www.blackhatworld.com/seo/jessipinkmes-reddit-post-ranking-service-push-your-posts-higher-strengthen-visibility-elevate-your-reach-amplify-your-po.1787330/",
+      pricing: "Premium package $350", offering: "Keyword analysis + 1 SEO-optimized Reddit post + relevant subreddit posting + genuine engagement on the post + post SEO if needed", discount: "Discount available for bulk orders", tat: "2-3 weeks" },
+    { name: "SEO backlinks creation", threadUrl: "https://www.blackhatworld.com/seo/jessipinkme-link-building-seo-package-thai-indo-korean-link-mix-high-quality-diversified-backlinks-boost-for-any-niche.1780486/",
+      pricing: "Packages start from $199", offering: "Link-building package (see features)", discount: "Discount available for bulk orders", tat: "10-12 days",
+      features: "50 web 2.0 backlinks\n30 profile links (DA 30+)\n25 social bookmarks\n7 PDF submissions\n30 EDU/GOV links\n30 high-quality comment backlinks\n20 forum links\n2 cloud bucket links\n5 podcast backlinks\n5 image submissions\nOn-page SEO audit\nFull report\n100 tier 2 backlinks" },
+    { name: "Guest post services", threadUrl: "https://www.blackhatworld.com/seo/jessipinkmes-guest-post-service-ready-to-boost-rankings-fast-high-traffic-guest-posts-10k-80k-traffic-sites-do-follo.1776299/",
+      pricing: "Packages start from $40", offering: "1 do-follow backlink on a high-DA guest posting website", discount: "Discount available for bulk orders", tat: "7 days" }
+  ]
+};

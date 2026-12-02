@@ -1,45 +1,14 @@
-import { AI_SCHEMA, normalizeBlock, stylePreset } from "./core.js";
+import { normalizeBlock, stylePreset } from "./core.js";
+import { apiQuick } from "./api.js";
 
-export async function apiGenerate(form, acc, images, { provider, key, model }) {
-  key = (key || "").trim();
-  model = (model || "").trim() || (provider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash");
-  if (!key) throw new Error("Enter your API key (or switch Engine to the built-in generator)");
-  const sys = `You write high-converting but honest BlackHatWorld Marketplace sales threads. Output ONLY a JSON object: {"threadTitle": string, "blocks": [ ... ]}.
-${AI_SCHEMA}
-Rules:
-- Use ONLY the facts given. Never invent statistics, results, reviews, testimonials, guarantees, refund terms, delivery times or client names that are not in the input.
-- Keep prices, package names and contact details exactly as given.
-- Natural, confident English, no hype words like "revolutionary". Short scannable sections.
-- 9 to 16 blocks. Start with a heading; end with a cta. Use dividers between major sections.
-- ${images.length ? `There are ${images.length} images available: ${images.map((_, i) => "IMG" + (i + 1)).join(", ")}. IMG1 is the banner. Use every image exactly once via "ref".` : "There are no images; do not add image or gallery blocks."}
-- threadTitle: max 140 characters, keyword-rich like real BHW marketplace titles.`;
-  const user = JSON.stringify({
-    account: { name: acc.name, tone_notes: acc.notes || "", default_contact: acc.contact || "", website: acc.website || "" },
-    service_name: form.name, description: form.desc, features_and_benefits: form.features, pricing_and_packages: form.pricing,
-    target_audience: form.audience, website: form.website, contact: form.contact, additional_instructions: form.extra,
-    preferred_thread_title: form.title || undefined
-  }, null, 1);
-  let text;
-  if (provider === "openai") {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, temperature: 0.8, response_format: { type: "json_object" }, messages: [{ role: "system", content: sys }, { role: "user", content: user }] })
-    });
-    const j = await res.json();
-    if (!res.ok) throw new Error(j.error?.message || `OpenAI error ${res.status}`);
-    text = j.choices?.[0]?.message?.content;
-  } else {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: sys + "\n\nINPUT:\n" + user }] }], generationConfig: { temperature: 0.8, responseMimeType: "application/json" } })
-    });
-    const j = await res.json();
-    if (!res.ok) throw new Error(j.error?.message || `Gemini error ${res.status}`);
-    text = j.candidates?.[0]?.content?.parts?.map(p => p.text).join("") || "";
-  }
-  if (!text) throw new Error("The AI returned an empty answer");
-  const s = text.indexOf("{"), e = text.lastIndexOf("}");
-  const data = JSON.parse(text.slice(s, e + 1));
+// Quick "form" generator: the AI runs on our server (/api/quick) with the server's provider key.
+// No AI key is ever entered, stored or sent from the browser.
+export async function apiGenerate(form, acc, images) {
+  const data = await apiQuick({
+    form: { name: form.name, title: form.title, desc: form.desc, features: form.features, pricing: form.pricing, audience: form.audience, website: form.website, contact: form.contact, extra: form.extra },
+    acc: { name: acc.name, notes: acc.notes || "", contact: acc.contact || "", website: acc.website || "" },
+    imageCount: images.length
+  });
   const refImg = ref => { const n = parseInt(String(ref || "").replace(/\D/g, ""), 10); return images[n - 1] || null; };
   const blocks = (data.blocks || []).map(raw => {
     if (!raw || !raw.type) return null;

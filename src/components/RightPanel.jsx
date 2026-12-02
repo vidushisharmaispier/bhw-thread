@@ -8,6 +8,7 @@ import {
   Field, Row, TextInput, TextArea, Select, Seg, Check, Range, ColorToken, ListEditor,
   ImageSource, WidthControl, GridEditor, Logo
 } from "./controls.jsx";
+import { RewriteBlock, GraphicTools } from "./AiTools.jsx";
 
 const ALIGN = [["LEFT", "Left"], ["CENTER", "Center"], ["RIGHT", "Right"]];
 const FONT_OPTS = [["", "Account default"], ...XF_FONTS.map(f => [f, f])];
@@ -202,6 +203,19 @@ function BlockForm({ b, acc }) {
       </>;
       more = <Field label="Align"><Seg value={b.align} onChange={setNow("align")} options={[["LEFT", "Left"], ["CENTER", "Center"]]} /></Field>;
       break;
+    case "faq":
+      main = <>
+        <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        {b.items.map((it, i) => (
+          <SubCard key={i} title={`Question ${i + 1}`} onUp={() => up(d => swap(d.items, i, i - 1), false)} onDown={() => up(d => swap(d.items, i, i + 1), false)} onDel={() => up(d => { d.items.splice(i, 1); }, false)}>
+            <TextInput className="inp" value={it.q} placeholder="Question" onChange={v => up(d => { d.items[i].q = v; })} />
+            <TextArea value={it.a} rows={3} placeholder="Answer" onChange={v => up(d => { d.items[i].a = v; })} />
+          </SubCard>
+        ))}
+        <button className="btn btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => up(d => { d.items.push({ q: "", a: "" }); }, false)}>＋ Add question</button>
+      </>;
+      more = <Field label="Layout"><Seg value={b.layout} onChange={setNow("layout")} options={[["spoilers", "Click-to-open"], ["list", "Q & A list"]]} /></Field>;
+      break;
     case "custom":
       main = <>
         <Field label="Section name"><TextInput value={b.name} onChange={set("name")} /></Field>
@@ -222,7 +236,9 @@ function BlockForm({ b, acc }) {
   };
 
   return <>
+    {b.type === "image" && b.gen && <GraphicTools key={b.id + (b.gen?.variant ?? "")} b={b} />}
     {main}
+    <RewriteBlock b={b} />
     <More>
       {more}
       <div className="f-inline" style={{ flexWrap: "wrap" }}>

@@ -9,6 +9,7 @@ export default function Topbar() {
   const canUndo = useStore(s => s.canUndo);
   const canRedo = useStore(s => s.canRedo);
   const saving = useStore(s => s.saving);
+  const view = useStore(s => s.view);
   const st = useStore.getState;
   const [menu, setMenu] = useState(false);
   const menuRef = useRef(null);
@@ -55,14 +56,16 @@ export default function Topbar() {
             {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </div>
-        <button className="btn btn-accent" onClick={() => st().openModal("ai")}>✨ Generate with AI</button>
+        <button className="btn btn-accent" onClick={() => st().setView("generator")}>✨ Generate with AI</button>
       </div>
       <div className="tb-group">
-        <button className="btn btn-ghost icon-only" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => st().undo()}>↶</button>
-        <button className="btn btn-ghost icon-only" title="Redo (Ctrl+Y)" disabled={!canRedo} onClick={() => st().redo()}>↷</button>
-        <button className="btn" onClick={() => { st().flushHistory(); st().openModal("preview"); }}>Preview</button>
-        <button className="btn" disabled={saving} title="Save (Ctrl+S)" onClick={() => st().quickSave()}>{saving ? "Saving…" : "Save"}</button>
-        <button className="btn btn-accent" onClick={() => { st().flushHistory(); st().openModal("export"); }}>Export BBCode</button>
+        {view === "builder" && <>
+          <button className="btn btn-ghost icon-only" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => st().undo()}>↶</button>
+          <button className="btn btn-ghost icon-only" title="Redo (Ctrl+Y)" disabled={!canRedo} onClick={() => st().redo()}>↷</button>
+          <button className="btn" onClick={() => { st().flushHistory(); st().openModal("preview"); }}>Preview</button>
+          <button className="btn" disabled={saving} title="Save (Ctrl+S)" onClick={() => st().quickSave()}>{saving ? "Saving…" : "Save"}</button>
+          <button className="btn btn-accent" onClick={() => { st().flushHistory(); st().openModal("export"); }}>Export BBCode</button>
+        </>}
         <div className="menu-wrap" ref={menuRef}>
           <button className="btn btn-ghost icon-only" title="More" onClick={() => setMenu(m => !m)}>⋯</button>
           <div className={"menu" + (menu ? " open" : "")} onClick={e => { if (e.target.closest("button")) setMenu(false); }}>

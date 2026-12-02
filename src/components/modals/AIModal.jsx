@@ -13,24 +13,23 @@ export default function AIModal() {
   const st = useStore.getState;
   const [f, setF] = useState(() => ({ ...EMPTY, contact: acc.contact || "", website: acc.website || "", ...(acc.lastForm || {}) }));
   const [images, setImages] = useState([]);
-  const [provider, setProvider] = useState(ai.provider || "local");
-  const [key, setKey] = useState(ai.keys?.[ai.provider] || "");
-  const [model, setModel] = useState(ai.models?.[ai.provider] || "");
+  const aiReady = useStore(s => s.aiReady);
+  const aiInfo = useStore(s => s.aiInfo);
+  const [provider, setProvider] = useState(ai.provider === "server" ? "server" : "local");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const set = k => e => setF(x => ({ ...x, [k]: e.target.value }));
 
-  const changeProvider = p => { setProvider(p); setKey(ai.keys?.[p] || ""); setModel(ai.models?.[p] || (p === "openai" ? "gpt-4o-mini" : p === "gemini" ? "gemini-2.5-flash" : "")); };
   const addFiles = async e => { const files = [...e.target.files]; e.target.value = ""; const out = []; for (const x of files) out.push({ localData: await readAndCompressImage(x) }); setImages(i => [...i, ...out]); };
 
   const run = async (forceLocal = false) => {
     if (!f.name.trim() || !f.desc.trim()) { setErr("Please fill in the service name and description."); return; }
     const p = forceLocal ? "local" : provider;
-    st().setAi(a => { a.provider = p; a.keys = { ...(a.keys || {}) }; a.models = { ...(a.models || {}) }; if (p !== "local") { a.keys[p] = key.trim(); a.models[p] = model.trim(); } });
+    st().setAi(a => { a.provider = p; delete a.keys; delete a.models; });
     setBusy(true); setErr("");
     try {
       const imgs = formImages(images, f.imgUrls);
-      const out = p === "local" ? localGenerate(f, acc, imgs, variant) : await apiGenerate(f, acc, imgs, { provider: p, key, model });
+      const out = p === "local" ? localGenerate(f, acc, imgs, variant) : await apiGenerate(f, acc, imgs);
       st().applyGenerated(out, f.mode, f);
       st().closeModal();
       st().toast(`Thread generated: ${out.blocks.length} sections. Click any section to edit it`);
@@ -76,14 +75,9 @@ export default function AIModal() {
         <div className="f-group"><label>When generated</label>
           <select value={f.mode} onChange={set("mode")}><option value="replace">Replace current thread</option><option value="append">Add below current thread</option></select></div>
         <div className="f-group"><label>Engine</label>
-          <select value={provider} onChange={e => changeProvider(e.target.value)}><option value="local">Built-in generator (offline, no key)</option><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option></select></div>
+          <select value={provider} onChange={e => setProvider(e.target.value)}><option value="local">Built-in generator (offline)</option><option value="server" disabled={aiReady === false}>AI on server{aiInfo ? ` (${aiInfo.label} · ${aiInfo.model})` : ""}{aiReady === false ? " · not set up" : ""}</option></select></div>
       </div>
-      {provider !== "local" && (
-        <div className="row-2">
-          <div className="f-group"><label>API key <span className="hint">stored only in this browser</span></label><input type="password" value={key} onChange={e => setKey(e.target.value)} placeholder="sk-... or AIza..." /></div>
-          <div className="f-group"><label>Model</label><input type="text" value={model} onChange={e => setModel(e.target.value)} placeholder={provider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash"} /></div>
-        </div>
-      )}
+      {provider === "server" && <div className="hint" style={{ marginBottom: 8 }}>Uses the AI key set on the server (Vercel). No key is entered or stored in this browser.</div>}
       {err && <div className="notice err">{err}{provider !== "local" && <div style={{ marginTop: 6 }}><button className="btn btn-sm" onClick={() => run(true)}>Use the built-in generator instead</button></div>}</div>}
     </Modal>
   );

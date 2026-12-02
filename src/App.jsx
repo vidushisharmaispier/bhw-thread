@@ -6,6 +6,12 @@ import LeftPanel from "./components/LeftPanel.jsx";
 import Canvas from "./components/Canvas.jsx";
 import RightPanel from "./components/RightPanel.jsx";
 import Toasts from "./components/Toasts.jsx";
+import NavRail from "./components/NavRail.jsx";
+import Dashboard from "./components/pages/Dashboard.jsx";
+import Accounts from "./components/pages/Accounts.jsx";
+import SavedThreads from "./components/pages/SavedThreads.jsx";
+import Research from "./components/pages/Research.jsx";
+import Generator from "./components/pages/Generator.jsx";
 import AIModal from "./components/modals/AIModal.jsx";
 import BrandingModal from "./components/modals/BrandingModal.jsx";
 import ExportModal from "./components/modals/ExportModal.jsx";
@@ -44,7 +50,7 @@ function useShortcuts() {
         return;
       }
       if (mod && k === "s") { e.preventDefault(); if (!st.modal) st.quickSave(); return; }
-      if (typing || st.modal) return;
+      if (typing || st.modal || st.view !== "builder") return;
       const id = st.selectedId;
       if (mod && !e.shiftKey && k === "z") { e.preventDefault(); st.undo(); }
       else if (mod && (k === "y" || (e.shiftKey && k === "z"))) { e.preventDefault(); st.redo(); }
@@ -64,20 +70,59 @@ function useShortcuts() {
   }, []);
 }
 
+// The "Send to BHW Builder" bookmark opens the app with ?capture=1 and posts the thread to it
+function useCaptureListener() {
+  const ready = useStore(s => s.ready);
+  useEffect(() => {
+    if (!ready || !/[?&]capture=1/.test(window.location.search) || !window.opener) return;
+    let done = false;
+    const ping = setInterval(() => { try { window.opener.postMessage({ type: "bhw-ready" }, "*"); } catch {} }, 500);
+    const stop = setTimeout(() => clearInterval(ping), 20000);
+    const onMsg = async e => {
+      if (done || !e.data || e.data.type !== "bhw-capture") return;
+      done = true; clearInterval(ping);
+      const st = useStore.getState();
+      st.setView("research");
+      try {
+        const id = await st.saveCapture(e.data);
+        try { e.source?.postMessage({ type: "bhw-captured" }, "*"); } catch {}
+        st.toast("Thread captured. Analyzing…");
+        if (st.aiReady !== false) await st.analyzeCompetitor(id).then(() => st.toast("Analysis ready")).catch(err => st.toast(err.message, { err: true }));
+      } catch (err) { st.toast("Capture failed: " + err.message, { err: true }); }
+      window.history.replaceState(null, "", window.location.pathname);
+    };
+    window.addEventListener("message", onMsg);
+    return () => { clearInterval(ping); clearTimeout(stop); window.removeEventListener("message", onMsg); };
+  }, [ready]);
+}
+
 export default function App() {
   const ready = useStore(s => s.ready);
   const modal = useStore(s => s.modal);
+  const view = useStore(s => s.view);
+
   useEffect(() => { useStore.getState().init(); }, []);
   useAccountTheme();
   useShortcuts();
+  useCaptureListener();
   if (!ready) return <div style={{ padding: 40, color: "#6b7280" }}>Loading…</div>;
   return (
     <>
       <Topbar />
-      <div className="workspace">
-        <LeftPanel />
-        <Canvas />
-        <RightPanel />
+      <div className="app-body">
+        <NavRail />
+        {view === "builder" && (
+          <div className="workspace">
+            <LeftPanel />
+            <Canvas />
+            <RightPanel />
+          </div>
+        )}
+        {view === "dashboard" && <Dashboard />}
+        {view === "research" && <Research />}
+        {view === "generator" && <Generator />}
+        {view === "accounts" && <Accounts />}
+        {view === "saved" && <SavedThreads />}
       </div>
       {modal === "ai" && <AIModal />}
       {modal === "branding" && <BrandingModal />}
