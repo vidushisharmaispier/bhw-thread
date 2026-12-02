@@ -32,8 +32,9 @@ export function logAIConfig(route) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// timeoutMs keeps each call under the Vercel function limit (vercel.json maxDuration) with room for one retry.
-const TIMEOUTS = { generate: 100000, analyze: 75000, quick: 75000, regenerate: 50000, "health-probe": 20000 };
+// Total time budget per route, kept under the Vercel function limit in vercel.json (Hobby allows up to 300s).
+// Gemini's response time varies a lot (the same request can take 40s or 2+ minutes), so the budget is generous.
+const TIMEOUTS = { generate: 270000, analyze: 180000, quick: 180000, regenerate: 105000, "health-probe": 25000 };
 export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8, thinking, route }) {
   const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || TIMEOUTS[route] || 60000;
   const cfg = aiConfig();
@@ -42,9 +43,12 @@ export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8
   const p = PROVIDERS[cfg.provider];
   logAIConfig(route);
   let lastErr;
+  const deadline = Date.now() + timeoutMs; // one budget shared by all retries
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const text = await p.generate({ key: cfg.key, model: cfg.model, system, user, maxTokens, temperature, thinking, timeoutMs });
+      const left = deadline - Date.now();
+      if (attempt > 0 && left < 15000) throw httpError(504, `${cfg.label} (${cfg.model}) took too long and was stopped. Please try again.`, "timeout");
+      const text = await p.generate({ key: cfg.key, model: cfg.model, system, user, maxTokens, temperature, thinking, timeoutMs: left });
       if (!text) throw httpError(502, `${cfg.label} returned an empty answer`, "empty");
       return parseJSON(text);
     } catch (e) {
@@ -61,7 +65,7 @@ export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8
       // retry only short waits: overload, or a per-minute limit that clears within 20s. Daily quota: never.
       const wait = c.code === "overloaded" ? 1500 * (attempt + 1) : (c.code === "rate_limited" && c.retryAfter && c.retryAfter <= 20 ? c.retryAfter * 1000 + 300 : 0);
       if (c.code === "timeout") throw lastErr; // never retry a timeout: it would exceed the function limit
-      if (!wait || attempt === 2) throw lastErr;
+      if (!wait || attempt === 2 || deadline - Date.now() < wait + 30000) throw lastErr;
       await sleep(wait);
     }
   }

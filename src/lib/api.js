@@ -1,6 +1,6 @@
 // Browser -> our own /api functions (the AI key stays on the server)
 // Hard time limits so a loader can never spin forever (the server stops Gemini a little earlier).
-const LIMITS = { generate: 150000, analyze: 120000, quick: 120000, regenerate: 90000, "fetch-thread": 45000, health: 20000 };
+const LIMITS = { generate: 295000, analyze: 200000, quick: 200000, regenerate: 120000, "fetch-thread": 45000, health: 30000 };
 async function post(path, body, { retries = 1 } = {}) {
   let lastErr;
   for (let i = 0; i <= retries; i++) {

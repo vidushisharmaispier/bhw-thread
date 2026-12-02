@@ -28,7 +28,7 @@ export default function GenOverlay({ acc, step }) {
             </div>
           ))}
         </div>
-        <div className="gen-overlay-time">{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")} · usually 40–60 seconds. Please keep this tab open.</div>
+        <div className="gen-overlay-time">{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")} · {secs < 75 ? "usually about a minute" : "Gemini is slow right now, still working (up to 5 min)"}. Please keep this tab open.</div>
       </div>
     </div>,
     document.body

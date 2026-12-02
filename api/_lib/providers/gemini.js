@@ -93,7 +93,7 @@ export function googleMessage(e) {
 // Turn SDK errors into clear, actionable messages (quota vs rate limit vs bad key …)
 export function classifyError(e, model) {
   if (e?.name === "TimeoutError" || e?.name === "AbortError" || /aborted|timed? ?out/i.test(String(e?.message || "")) && !e?.status) {
-    return { status: 504, code: "timeout", message: `Gemini (${model}) took too long and was stopped. Please try again. If it keeps happening, untick a few graphics or shorten the instructions.` };
+    return { status: 504, code: "timeout", message: `Gemini (${model}) took too long and was stopped. Google's servers are probably busy right now: please try again in a minute. If it keeps happening, untick a few graphics or shorten the instructions.` };
   }
   if (!(e instanceof ApiError) && !e?.status) return null;
   const status = e.status;
