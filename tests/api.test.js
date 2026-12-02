@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { callAI, parseJSON, checkAndCountUsage, aiConfig } from "../api/_lib/ai.js";
+import { callAI, parseJSON, checkAndCountUsage, aiConfig, fallbackModels } from "../api/_lib/ai.js";
 import healthHandler from "../api/health.js";
 import quickHandler from "../api/quick.js";
 import analyzeHandler from "../api/analyze.js";
@@ -16,8 +16,8 @@ const quotaDetails = (quotaId, retry) => [
 ];
 const anthropicReply = obj => ({ ok: true, status: 200, json: async () => ({ content: [{ type: "text", text: "Here you go:\n" + JSON.stringify(obj) }] }), headers: new Map() });
 function mockRes() { const r = { statusCode: 0, headers: {}, body: "" }; r.setHeader = (k, v) => { r.headers[k] = v; }; r.end = b => { r.body = b; }; return r; }
-const ENV = ["AI_TIMEOUT_MS", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AI_PROVIDER", "AI_MODEL", "GEMINI_BASE_URL", "GEMINI_THINKING_BUDGET", "VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY", "AI_DAILY_LIMIT"];
-beforeEach(() => { vi.restoreAllMocks(); ENV.forEach(k => delete process.env[k]); });
+const ENV = ["AI_FIRST_TRY_MS", "AI_TIMEOUT_MS", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AI_PROVIDER", "AI_MODEL", "GEMINI_BASE_URL", "GEMINI_THINKING_BUDGET", "VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY", "AI_DAILY_LIMIT"];
+beforeEach(() => { vi.restoreAllMocks(); ENV.forEach(k => delete process.env[k]); process.env.GEMINI_FALLBACK_MODELS = "none"; });
 
 describe("AI provider layer (Gemini default)", () => {
   it("defaults to Gemini 3.5 Flash", () => {
@@ -147,6 +147,42 @@ describe("AI provider layer (Gemini default)", () => {
     expect(e.message).toMatch(/took too long/);
     expect(f).toHaveBeenCalledTimes(1);
   });
+  it("switches to the backup free Gemini model when the main one is overloaded", async () => {
+    process.env.GEMINI_API_KEY = "k"; delete process.env.GEMINI_FALLBACK_MODELS;
+    const f = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(geminiError(503, "UNAVAILABLE", "The model is overloaded. Please try again later."))
+      .mockResolvedValueOnce(geminiReply({ ok: 1 }));
+    const out = await callAI({ system: "s", user: "u", route: "generate" });
+    expect(out).toEqual({ ok: 1 });
+    expect(String(f.mock.calls[0][0])).toMatch(/gemini-3\.5-flash:generateContent/);
+    expect(String(f.mock.calls[1][0])).toMatch(/gemini-3\.1-flash-lite:generateContent/);
+    expect(out._meta).toMatchObject({ model: "gemini-3.1-flash-lite", backupFor: "gemini-3.5-flash", reason: "overloaded" });
+  });
+  it("switches to the backup when the main model is too slow", async () => {
+    process.env.GEMINI_API_KEY = "k"; delete process.env.GEMINI_FALLBACK_MODELS; process.env.AI_TIMEOUT_MS = "60000"; process.env.AI_FIRST_TRY_MS = "50";
+    const f = vi.spyOn(globalThis, "fetch")
+      .mockImplementationOnce((u, o) => new Promise((_, rej) => o.signal.addEventListener("abort", () => rej(o.signal.reason))))
+      .mockResolvedValueOnce(geminiReply({ ok: 2 }));
+    const out = await callAI({ system: "s", user: "u", route: "generate" });
+    expect(out).toEqual({ ok: 2 });
+    expect(out._meta).toMatchObject({ model: "gemini-3.1-flash-lite", reason: "timeout" });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+  it("uses the backup model's own quota when the main model's daily quota is used up", async () => {
+    process.env.GEMINI_API_KEY = "k"; delete process.env.GEMINI_FALLBACK_MODELS;
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(geminiError(429, "RESOURCE_EXHAUSTED", "quota", quotaDetails("GenerateRequestsPerDayPerProjectPerModel-FreeTier")))
+      .mockResolvedValueOnce(geminiReply({ ok: 3 }));
+    expect(await callAI({ system: "s", user: "u", route: "analyze" })).toEqual({ ok: 3 });
+  });
+  it("never uses a non-Gemini model as backup, and reports the main error when both fail", async () => {
+    process.env.GEMINI_API_KEY = "k"; process.env.GEMINI_FALLBACK_MODELS = "gpt-4o, claude-sonnet-5-5, gemini-3.1-flash-lite";
+    expect(fallbackModels(aiConfig())).toEqual(["gemini-3.1-flash-lite"]);
+    const f = vi.spyOn(globalThis, "fetch").mockImplementation(async () => geminiError(503, "UNAVAILABLE", "overloaded"));
+    const e = await callAI({ system: "s", user: "u", route: "generate" }).catch(x => x);
+    expect(e.code).toBe("overloaded");
+    expect(f.mock.calls.every(c => /generativelanguage/.test(String(c[0])))).toBe(true);
+  }, 15000);
   it("explains a rejected AQ. auth key", async () => {
     process.env.GEMINI_API_KEY = "AQ.test";
     vi.spyOn(globalThis, "fetch").mockResolvedValue(geminiError(401, "UNAUTHENTICATED", "Request had invalid authentication credentials. Expected OAuth 2 access token"));

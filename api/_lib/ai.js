@@ -35,6 +35,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Total time budget per route, kept under the Vercel function limit in vercel.json (Hobby allows up to 300s).
 // Gemini's response time varies a lot (the same request can take 40s or 2+ minutes), so the budget is generous.
 const TIMEOUTS = { generate: 270000, analyze: 180000, quick: 180000, regenerate: 105000, "health-probe": 25000 };
+// How much the model "thinks" before writing. Writing copy needs little; analysis gets a bit more.
+// Minimal thinking is the biggest speed win. Override for every route with GEMINI_THINKING_LEVEL.
+const THINKING = { generate: "MINIMAL", quick: "MINIMAL", regenerate: "MINIMAL", analyze: "LOW", "health-probe": "MINIMAL" };
+// Backup FREE Gemini models, tried in order when the main model is overloaded, out of quota, unavailable or too slow.
+// Only for AI_PROVIDER=gemini, and only Gemini models: never a paid provider. Set GEMINI_FALLBACK_MODELS=none to turn off.
+export function fallbackModels(cfg) {
+  if (cfg.provider !== "gemini") return [];
+  const raw = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.1-flash-lite").trim();
+  if (!raw || /^(none|off|false|0)$/i.test(raw)) return [];
+  return raw.split(",").map(m => m.trim().replace(/^models\//, "")).filter(m => /^gemini-/.test(m) && m !== cfg.model);
+}
+// How long the main model may take before we try the backup (the backup then gets the rest of the budget).
+const FIRST_TRY = { generate: 100000, analyze: 80000, quick: 80000, regenerate: 45000, "health-probe": 12000 };
+const SWITCH_ON = new Set(["overloaded", "timeout", "model_unavailable", "quota_exhausted", "rate_limited", "empty", "max_tokens", "stopped"]);
+
 export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8, thinking, route }) {
   const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || TIMEOUTS[route] || 60000;
   const cfg = aiConfig();
@@ -42,31 +57,48 @@ export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8
   if (!cfg.key) throw httpError(503, `${cfg.keyEnv} is not set. Add it in Vercel → Settings → Environment Variables (type Secret), then redeploy`, "no_key");
   const p = PROVIDERS[cfg.provider];
   logAIConfig(route);
-  let lastErr;
-  const deadline = Date.now() + timeoutMs; // one budget shared by all retries
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const left = deadline - Date.now();
-      if (attempt > 0 && left < 15000) throw httpError(504, `${cfg.label} (${cfg.model}) took too long and was stopped. Please try again.`, "timeout");
-      const text = await p.generate({ key: cfg.key, model: cfg.model, system, user, maxTokens, temperature, thinking, timeoutMs: left });
-      if (!text) throw httpError(502, `${cfg.label} returned an empty answer`, "empty");
-      return parseJSON(text);
-    } catch (e) {
-      if (e.app || (e.code && e.status && !e.providerBody && e.name !== "ApiError")) throw e; // already a clean app error
-      const c = p.classifyError(e, cfg.model);
-      if (!c) throw httpError(502, `${cfg.label} request failed: ${e.message}`, "network");
-      if (c.code === "model_unavailable" && p.availableModels) {
-        const list = await p.availableModels(cfg.key);
-        if (list?.length) c.message += ` Text models your key lists: ${list.slice(0, 12).join(", ")}.`;
-        else if (list && !list.length) c.message += " Your key can't list any Gemini text models: check that the key is from Google AI Studio (aistudio.google.com/apikey).";
-        console.error(`[ai] model_unavailable model=${cfg.model} (from ${cfg.modelSource}) available=${list ? list.join(",") : "unknown"}`);
+  const models = [cfg.model, ...fallbackModels(cfg)];
+  const deadline = Date.now() + timeoutMs; // one budget shared by all models and retries
+  let lastErr, firstErr;
+  for (let mi = 0; mi < models.length; mi++) {
+    const model = models[mi], isLast = mi === models.length - 1;
+    if (mi > 0) console.warn(`[ai] route=${route} switching to backup model ${model} (${models[mi - 1]}: ${lastErr?.code || "error"})`);
+    for (let attempt = 0; attempt < (isLast ? 3 : 1); attempt++) {
+      try {
+        const left = deadline - Date.now();
+        if ((attempt > 0 || mi > 0) && left < 15000) throw httpError(504, `${cfg.label} (${model}) took too long and was stopped. Google's servers are probably busy right now: please try again in a minute.`, "timeout");
+        const budget = isLast || left < 45000 ? left : Math.min(left - 30000, Number(process.env.AI_FIRST_TRY_MS) || FIRST_TRY[route] || 60000);
+        const r = await p.generate({ key: cfg.key, model, system, user, maxTokens, temperature, thinking: thinking ?? THINKING[route], timeoutMs: budget });
+        const text = typeof r === "string" ? r : r?.text;
+        if (!text) throw httpError(502, `${cfg.label} returned an empty answer`, "empty");
+        const out = parseJSON(text);
+        const meta = { ...(r?.meta || {}), model, ...(mi > 0 ? { backupFor: cfg.model, reason: firstErr?.code || null } : {}) };
+        if (out && typeof out === "object") Object.defineProperty(out, "_meta", { value: meta, enumerable: false });
+        return out;
+      } catch (e) {
+        let c;
+        if (e.app) c = { status: e.status, message: e.message, code: e.code, retryAfter: e.retryAfter };
+        else if (e.code && e.status && !e.providerBody && e.name !== "ApiError") c = { status: e.status, message: e.message, code: e.code };
+        else c = p.classifyError(e, model);
+        if (!c) c = { status: 502, message: `${cfg.label} request failed: ${e.message}`, code: "network" };
+        if (c.code === "model_unavailable" && isLast && p.availableModels) {
+          const list = await p.availableModels(cfg.key);
+          if (list?.length) c.message += ` Text models your key lists: ${list.slice(0, 12).join(", ")}.`;
+          else if (list && !list.length) c.message += " Your key can't list any Gemini text models: check that the key is from Google AI Studio (aistudio.google.com/apikey).";
+          console.error(`[ai] model_unavailable model=${model} available=${list ? list.join(",") : "unknown"}`);
+        }
+        lastErr = httpError(c.status, c.message, c.code, c.retryAfter);
+        if (!firstErr) firstErr = lastErr;
+        if (!isLast && SWITCH_ON.has(c.code) && deadline - Date.now() > 20000) break; // try the backup model
+        if (!isLast) throw (firstErr.code === "timeout" ? lastErr : firstErr);
+        // last model: retry only short waits (overload, or a per-minute limit that clears within 20s). Daily quota: never.
+        const wait = c.code === "overloaded" ? 1500 * (attempt + 1) : (c.code === "rate_limited" && c.retryAfter && c.retryAfter <= 20 ? c.retryAfter * 1000 + 300 : 0);
+        if (c.code === "timeout" || e.app && c.code !== "empty" || !wait || attempt === 2 || deadline - Date.now() < wait + 30000) {
+          // both failed for the same reason: report the main model's error (clearer); otherwise the backup's
+          throw mi > 0 && firstErr && firstErr.code === lastErr.code ? firstErr : lastErr;
+        }
+        await sleep(wait);
       }
-      lastErr = httpError(c.status, c.message, c.code, c.retryAfter);
-      // retry only short waits: overload, or a per-minute limit that clears within 20s. Daily quota: never.
-      const wait = c.code === "overloaded" ? 1500 * (attempt + 1) : (c.code === "rate_limited" && c.retryAfter && c.retryAfter <= 20 ? c.retryAfter * 1000 + 300 : 0);
-      if (c.code === "timeout") throw lastErr; // never retry a timeout: it would exceed the function limit
-      if (!wait || attempt === 2 || deadline - Date.now() < wait + 30000) throw lastErr;
-      await sleep(wait);
     }
   }
   throw lastErr;

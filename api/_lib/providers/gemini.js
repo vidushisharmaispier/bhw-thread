@@ -24,13 +24,15 @@ function getClient(key, apiVersion = workingVersion || PRIMARY_VERSION()) {
 export const apiVersionInUse = () => workingVersion || PRIMARY_VERSION();
 
 // Thinking settings differ by model family: 2.5 uses a token budget, 3.x uses a level.
+// `thinking` may be a level ("MINIMAL" | "LOW" | "MEDIUM" | "HIGH") chosen per route, or a 2.5 token budget.
 function thinkingFor(model, thinking) {
+  const lvl = typeof thinking === "string" ? thinking.toUpperCase() : "";
   if (/^gemini-2\.5/.test(model)) {
-    const budget = Number.isFinite(thinking) ? thinking : Number(process.env.GEMINI_THINKING_BUDGET ?? 1024);
+    const budget = Number.isFinite(thinking) ? thinking : lvl === "MINIMAL" ? 0 : Number(process.env.GEMINI_THINKING_BUDGET ?? 1024);
     return { cfg: { thinkingConfig: { thinkingBudget: budget } }, extra: Math.max(0, budget) };
   }
   if (/^gemini-[3-9]/.test(model)) {
-    const level = (process.env.GEMINI_THINKING_LEVEL || "LOW").trim().toUpperCase();
+    const level = (process.env.GEMINI_THINKING_LEVEL || lvl || "LOW").trim().toUpperCase();
     return { cfg: { thinkingConfig: { thinkingLevel: level } }, extra: level === "MINIMAL" ? 1024 : level === "LOW" ? 4096 : 12000 };
   }
   return { cfg: {}, extra: 0 };
@@ -49,7 +51,15 @@ export async function generate({ key, model, system, user, maxTokens, temperatur
   const first = apiVersionInUse();
   let res;
   try {
-    res = await getClient(key, first).models.generateContent(request);
+    try { res = await getClient(key, first).models.generateContent(request); }
+    catch (e0) {
+      // a model that doesn't support the requested thinking level: fall back to LOW once
+      if (e0?.status === 400 && /thinking/i.test(googleMessage(e0)) && request.config.thinkingConfig?.thinkingLevel && request.config.thinkingConfig.thinkingLevel !== "LOW") {
+        console.warn(`[ai] ${model} rejected thinkingLevel=${request.config.thinkingConfig.thinkingLevel}; using LOW`);
+        request.config.thinkingConfig = { thinkingLevel: "LOW" };
+        res = await getClient(key, first).models.generateContent(request);
+      } else throw e0;
+    }
   } catch (e) {
     // A 404 can mean "not served on this API version" rather than "no such model": try the other version once.
     if (e?.status !== 404) throw e;
@@ -60,9 +70,11 @@ export async function generate({ key, model, system, user, maxTokens, temperatur
   }
   if (!workingVersion) workingVersion = first;
   const u = res.usageMetadata || {};
-  console.log(`[ai] gemini done model=${model} ms=${Date.now() - started} finish=${res.candidates?.[0]?.finishReason || "-"} tokens(in/think/out)=${u.promptTokenCount ?? "?"}/${u.thoughtsTokenCount ?? 0}/${u.candidatesTokenCount ?? "?"}`);
+  const meta = { model, ms: Date.now() - started, thinking: request.config.thinkingConfig || null, finish: res.candidates?.[0]?.finishReason || null,
+    tokens: { input: u.promptTokenCount ?? null, thinking: u.thoughtsTokenCount ?? 0, output: u.candidatesTokenCount ?? null } };
+  console.log(`[ai] gemini done model=${model} ms=${meta.ms} thinking=${JSON.stringify(meta.thinking)} finish=${meta.finish} tokens(in/think/out)=${meta.tokens.input}/${meta.tokens.thinking}/${meta.tokens.output}`);
   const text = res.text;
-  if (text) return text;
+  if (text) return { text, meta };
   const block = res.promptFeedback?.blockReason;
   const finish = res.candidates?.[0]?.finishReason;
   if (block) throw Object.assign(new Error(`Gemini refused the request (${block}). Try rephrasing the content`), { status: 422, code: "blocked" });

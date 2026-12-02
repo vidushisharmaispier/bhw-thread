@@ -8,5 +8,5 @@ export default handler(async body => {
   await checkAndCountUsage("generate");
   const out = await callAI({ system: generationSystem(), user: generationUser(body), maxTokens: 10000, temperature: 0.85, route: "generate" });
   if (!Array.isArray(out.blocks) || !out.blocks.length) throw httpError(502, "The AI answer had no sections. Try again");
-  return { threadTitle: String(out.threadTitle || "").slice(0, 150), blocks: out.blocks, graphics: Array.isArray(out.graphics) ? out.graphics : [], notes: out.notes || "" };
+  return { threadTitle: String(out.threadTitle || "").slice(0, 150), blocks: out.blocks, graphics: Array.isArray(out.graphics) ? out.graphics : [], notes: out.notes || "", _meta: out._meta || null }; // _meta = timing/tokens for diagnostics (ignored by the UI)
 });
