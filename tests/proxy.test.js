@@ -81,6 +81,15 @@ describe.skipIf(!hasOpenssl)("Vercel /api/db → droplet service over HTTPS", ()
     expect(await callApi({ action: "listThreads" })).toMatchObject({ status: 503, code: "proxy_cert_mismatch" });
     process.env.DB_PROXY_CERT = good;
   });
+  it("accepts the certificate pasted on one line with spaces, or with Windows line endings", async () => {
+    const good = process.env.DB_PROXY_CERT;
+    const pem = fs.readFileSync(path.join(dir, "cert.pem"), "utf8");
+    process.env.DB_PROXY_CERT = pem.trim().split("\n").join(" ");
+    expect(await callApi({ action: "listThreads" })).toMatchObject({ status: 200 });
+    process.env.DB_PROXY_CERT = `"${pem.replace(/\n/g, "\r\n")}"`;
+    expect(await callApi({ action: "listThreads" })).toMatchObject({ status: 200 });
+    process.env.DB_PROXY_CERT = good;
+  });
   it("explains when the droplet service isn't reachable", async () => {
     process.env.DB_PROXY_URL = "https://127.0.0.1:1";
     expect(await callApi({ action: "listThreads" })).toMatchObject({ status: 503, code: "proxy_unreachable", error: expect.stringMatching(/systemctl status bhw-db/) });

@@ -15,11 +15,21 @@ export function proxyConfigured() {
   return !!clean(process.env.DB_PROXY_URL);
 }
 
+// Rebuild the certificate from whatever got pasted: real line breaks, "\n" text, spaces instead of
+// line breaks (some settings boxes squash it onto one line), Windows line endings or surrounding quotes.
+export function normalizePem(value) {
+  const v = clean(value).replace(/^["']|["']$/g, "").replace(/\\n/g, "\n");
+  const m = v.match(/-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/);
+  if (!m) return v;
+  const b64 = m[1].replace(/[^A-Za-z0-9+/=]/g, "");
+  return `-----BEGIN CERTIFICATE-----\n${b64.match(/.{1,64}/g).join("\n")}\n-----END CERTIFICATE-----\n`;
+}
+
 export function proxyRequestOptions(env = process.env) {
   const url = new URL(clean(env.DB_PROXY_URL).replace(/\/+$/, "") + "/api/db");
   const key = clean(env.DB_PROXY_KEY);
   if (!key) throw httpError(503, "DB_PROXY_KEY is not set. Add the key printed by the droplet setup script in Vercel → Settings → Environment Variables, then redeploy", "no_proxy_key");
-  const ca = clean(env.DB_PROXY_CERT).replace(/\\n/g, "\n");
+  const ca = normalizePem(env.DB_PROXY_CERT);
   if (url.protocol === "https:" && !ca) throw httpError(503, "DB_PROXY_CERT is not set. Add the certificate printed by the droplet setup script in Vercel, then redeploy", "no_proxy_cert");
   return {
     url,
