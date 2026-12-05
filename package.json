@@ -8,7 +8,8 @@
     "build": "vite build",
     "build:single": "vite build --mode single",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:droplet": "node server/make-setup.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

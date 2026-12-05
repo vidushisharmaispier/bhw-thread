@@ -34,6 +34,25 @@ DB_SCHEMA=bhw
   Your PC's address is needed for `npm run dev`; Vercel's servers have no fixed address (see below).
 * `GET /api/health?probe=1` shows whether the server can reach the database (`dbProbe`).
 
+## Vercel → database through your droplet
+
+The database only accepts connections from the addresses under **Network Access** in DigitalOcean, and
+Vercel's addresses change all the time. So on Vercel, `/api/db` forwards each database request over HTTPS to a
+small service on the **telegram-channel-db** droplet (which is on that list), and the droplet talks to Postgres.
+
+```
+Browser → Vercel /api/db ──HTTPS + secret key──▶ droplet :8787 (bhw-db service) ──▶ Postgres
+```
+
+* Install / update on the droplet (as root): `bash setup-droplet.sh` (file: `server/setup-droplet.sh`).
+  It asks for the database connection string once, then prints the three Vercel settings.
+* Vercel → Settings → Environment Variables: `DB_PROXY_URL`, `DB_PROXY_KEY`, `DB_PROXY_CERT` (from the script).
+  `DATABASE_URL` isn't needed on Vercel any more (delete it there so the database password isn't stored on Vercel).
+* The droplet certificate is pinned: Vercel only talks to a server that holds the droplet's private key.
+* `npm run dev` on your PC still connects directly with `DATABASE_URL` from `.env` (when `DB_PROXY_URL` isn't set).
+* After changing `api/_lib/db*.js` or `server/db-server.mjs`, run `npm run build:droplet` and re-run the script on the droplet.
+* On the droplet: `systemctl status bhw-db`, logs `journalctl -u bhw-db -f`, settings `/opt/bhw-db/.env`.
+
 ## Images (Supabase Storage)
 
 Image files are still uploaded to the public `bhw-images` bucket in Supabase, so links in threads you've
@@ -123,7 +142,8 @@ old app → ⋯ → **Download backup**, then this app → ⋯ → **Restore bac
 | `src/components/pages/` | Dashboard, Accounts (services + branding), Saved Threads |
 | `src/components/NavRail.jsx` | Left navigation (Dashboard, Accounts, Builder, Saved) |
 | `db/digitalocean_setup.sql` | Creates any missing tables in the `bhw` schema (safe to re-run) |
-| `api/db.js`, `api/_lib/db.js` | Server-side database access (fixed list of actions, no SQL from the browser) |
+| `api/db.js`, `api/_lib/db*.js` | Server-side database access (fixed list of actions in `dbActions.js`, no SQL from the browser; `dbProxy.js` forwards to the droplet) |
+| `server/` | Droplet database service (`db-server.mjs`) and its one-step installer (`setup-droplet.sh`) |
 | `supabase_setup.sql`, `supabase/migrations/` | Old Supabase setup (only the image bucket is still used) |
 | `api/` | Server functions: AI analysis/generation (key stays on the server), thread fetching, usage cap. `api/_lib/providers/` = Gemini (default), Anthropic, OpenAI |
 | `src/lib/graphics.js` | Free branded graphics (banner, services, features, packages, process, CTA) |

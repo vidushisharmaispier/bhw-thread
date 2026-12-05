@@ -9,7 +9,9 @@
 import * as gemini from "./providers/gemini.js";
 import * as anthropic from "./providers/anthropic.js";
 import * as openai from "./providers/openai.js";
-import { dbConfigured, query, T } from "./db.js";
+import { httpError } from "./http.js";
+import { dbAvailable, runDb } from "./dbRun.js";
+export { httpError, readBody, send, handler } from "./http.js";
 
 export const PROVIDERS = { gemini, anthropic, openai };
 
@@ -112,44 +114,17 @@ export function parseJSON(text) {
   catch { throw httpError(502, "The AI answer wasn't valid JSON. Try again"); }
 }
 
-export function httpError(status, message, code, retryAfter) { const e = new Error(message); e.status = status; e.app = true; if (code) e.code = code; if (retryAfter) e.retryAfter = retryAfter; return e; }
 
 // ---------- daily usage cap (protects your AI bill, since the app has no login) ----------
-// Counts requests in the ai_usage table of the app's Postgres schema (DATABASE_URL / DB_SCHEMA).
+// Counts requests in the ai_usage table (directly, or through the droplet database service).
 export async function checkAndCountUsage(kind) {
   const cfg = aiConfig(); // fail fast (and don't count usage) when the selected provider has no key
   if (!cfg.known) throw httpError(500, `Unknown AI_PROVIDER "${cfg.provider}". Use gemini, anthropic or openai`, "bad_provider");
   if (!cfg.key) throw httpError(503, `${cfg.keyEnv} is not set. Add it in Vercel → Settings → Environment Variables (type Secret), then redeploy`, "no_key");
   const limit = Number(process.env.AI_DAILY_LIMIT ?? 60);
-  if (!dbConfigured() || !limit) return;
-  try {
-    const r = await query(`select count(*) as used from ${T("ai_usage")} where created_at >= now() - interval '24 hours'`);
-    const used = Number(r.rows[0]?.used || 0);
-    if (used >= limit) throw httpError(429, `This app's own daily AI limit is reached (${limit} requests in 24 hours). Raise AI_DAILY_LIMIT in Vercel if you need more`, "app_limit");
-    await query(`insert into ${T("ai_usage")} (kind) values ($1)`, [kind || null]);
-  } catch (e) {
-    if (e.status === 429) throw e;
-    console.warn("[ai] usage counter skipped:", e.message); // usage table missing or DB down: don't block
-  }
-}
-
-// ---------- tiny helpers for Vercel-style handlers ----------
-export async function readBody(req) {
-  if (req.body && typeof req.body === "object") return req.body;
-  if (typeof req.body === "string") { try { return JSON.parse(req.body); } catch { return {}; } }
-  const chunks = [];
-  for await (const c of req) chunks.push(c);
-  try { return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return {}; }
-}
-export function send(res, status, obj) {
-  res.statusCode = status;
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify(obj));
-}
-export function handler(fn) {
-  return async (req, res) => {
-    if (req.method !== "POST" && req.method !== "GET") return send(res, 405, { error: "Method not allowed" });
-    try { send(res, 200, await fn(req.method === "POST" ? await readBody(req) : {}, req)); }
-    catch (e) { console.error(e); send(res, e.status || 500, { error: e.message || "Server error", code: e.code || null, retryAfter: e.retryAfter || null }); }
-  };
+  if (!dbAvailable() || !limit) return;
+  let r;
+  try { r = await runDb({ action: "countUsage", kind, limit }); }
+  catch (e) { console.warn("[ai] usage counter skipped:", e.message); return; } // usage table missing or DB down: don't block
+  if (r && r.allowed === false) throw httpError(429, `This app's own daily AI limit is reached (${limit} requests in 24 hours). Raise AI_DAILY_LIMIT in Vercel if you need more`, "app_limit");
 }
