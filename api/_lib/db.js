@@ -77,7 +77,8 @@ export function friendlyDbError(e) {
   else if (code === "3D000") { out.status = 503; out.code = "db_missing"; out.message = "The database named in DATABASE_URL doesn't exist"; }
   else if (/ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|timeout exceeded when trying to connect|Connection terminated/i.test(`${code} ${e?.message}`)) {
     out.status = 503; out.code = "db_unreachable";
-    out.message = "Can't reach the database. Check DATABASE_URL, and that this server is allowed under Network Access (trusted sources) in DigitalOcean";
+    const host = (() => { try { return new URL(clean(process.env.DATABASE_URL).replace(/^["']|["']$/g, "")).host; } catch { return "?"; } })();
+    out.message = `Can't reach the database at ${host} (${code || "error"}: ${String(e?.message || "").slice(0, 120)}). Check DATABASE_URL, and that this server is allowed under Network Access (trusted sources) in DigitalOcean`;
   } else { out.status = 500; out.code = "db_error"; }
   return out;
 }
