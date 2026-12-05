@@ -8,7 +8,7 @@ import {
 import { kvGet, kvSet } from "./lib/storage.js";
 import { parseCompetitorUrl } from "./lib/research.js";
 import { apiFetchThread, apiAnalyze, apiHealth } from "./lib/api.js";
-import { dbReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
+import { dbReady, storageReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
 
 export const activeAcc = s => s.data.accounts.find(a => a.id === s.data.activeAccountId) || s.data.accounts[0];
 
@@ -350,7 +350,7 @@ export const useStore = create(immer((set, get) => ({
 
   // ================= images =================
   uploadLocalImages: async () => {
-    if (!dbReady) return 0;
+    if (!storageReady) return 0;
     const acc = activeAcc(get());
     const refs = imageRefs(acc).filter(r => imgStatus(r.item) === "local");
     const folder = acc.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "images";
@@ -370,7 +370,7 @@ export const useStore = create(immer((set, get) => ({
   // ================= library (saved threads) =================
   saveEntry: async ({ asNew, name, isTemplate }) => {
     get().flushHistory();
-    if (dbReady && imageRefs(activeAcc(get())).some(r => imgStatus(r.item) === "local")) await get().uploadLocalImages();
+    if (storageReady && imageRefs(activeAcc(get())).some(r => imgStatus(r.item) === "local")) await get().uploadLocalImages();
     const now = new Date().toISOString();
     let entryId = null;
     set(s => {
@@ -405,7 +405,7 @@ export const useStore = create(immer((set, get) => ({
       const res = await get().saveEntry({ asNew: !existing, name, isTemplate: existing?.isTemplate || false });
       if (res.db) get().toast(`Saved "${name}" ✓`);
       else if (res.dbError) get().toast(`Saved on this computer, but the database save failed: ${res.dbError}`, { err: true });
-      else get().toast(`Saved "${name}" on this computer (no database key in .env)`, { err: true });
+      else get().toast(`Saved "${name}" on this computer (this offline version has no database)`, { err: true });
     } finally { set(s => { s.saving = false; }); }
   },
   openLibEntry: async (entry, asTemplate) => {

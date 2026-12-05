@@ -9,6 +9,7 @@
 import * as gemini from "./providers/gemini.js";
 import * as anthropic from "./providers/anthropic.js";
 import * as openai from "./providers/openai.js";
+import { dbConfigured, query, T } from "./db.js";
 
 export const PROVIDERS = { gemini, anthropic, openai };
 
@@ -114,29 +115,22 @@ export function parseJSON(text) {
 export function httpError(status, message, code, retryAfter) { const e = new Error(message); e.status = status; e.app = true; if (code) e.code = code; if (retryAfter) e.retryAfter = retryAfter; return e; }
 
 // ---------- daily usage cap (protects your AI bill, since the app has no login) ----------
-function supa() {
-  const url = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "").replace(/\/+$/, "");
-  const key = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "";
-  return url && key ? { url, key } : null;
-}
+// Counts requests in the ai_usage table of the app's Postgres schema (DATABASE_URL / DB_SCHEMA).
 export async function checkAndCountUsage(kind) {
   const cfg = aiConfig(); // fail fast (and don't count usage) when the selected provider has no key
   if (!cfg.known) throw httpError(500, `Unknown AI_PROVIDER "${cfg.provider}". Use gemini, anthropic or openai`, "bad_provider");
   if (!cfg.key) throw httpError(503, `${cfg.keyEnv} is not set. Add it in Vercel → Settings → Environment Variables (type Secret), then redeploy`, "no_key");
   const limit = Number(process.env.AI_DAILY_LIMIT ?? 60);
-  const db = supa();
-  if (!db || !limit) return;
-  const headers = { apikey: db.key, "Content-Type": "application/json" };
-  if (db.key.startsWith("eyJ")) headers.Authorization = `Bearer ${db.key}`;
-  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  if (!dbConfigured() || !limit) return;
   try {
-    const r = await fetch(`${db.url}/rest/v1/ai_usage?select=id&created_at=gte.${encodeURIComponent(since)}`, { method: "HEAD", headers: { ...headers, Prefer: "count=exact" } });
-    if (r.ok) {
-      const used = Number((r.headers.get("content-range") || "*/0").split("/")[1]) || 0;
-      if (used >= limit) throw httpError(429, `This app's own daily AI limit is reached (${limit} requests in 24 hours). Raise AI_DAILY_LIMIT in Vercel if you need more`, "app_limit");
-    }
-    await fetch(`${db.url}/rest/v1/ai_usage`, { method: "POST", headers: { ...headers, Prefer: "return=minimal" }, body: JSON.stringify({ kind }) });
-  } catch (e) { if (e.status === 429) throw e; /* usage table missing or DB down: don't block */ }
+    const r = await query(`select count(*) as used from ${T("ai_usage")} where created_at >= now() - interval '24 hours'`);
+    const used = Number(r.rows[0]?.used || 0);
+    if (used >= limit) throw httpError(429, `This app's own daily AI limit is reached (${limit} requests in 24 hours). Raise AI_DAILY_LIMIT in Vercel if you need more`, "app_limit");
+    await query(`insert into ${T("ai_usage")} (kind) values ($1)`, [kind || null]);
+  } catch (e) {
+    if (e.status === 429) throw e;
+    console.warn("[ai] usage counter skipped:", e.message); // usage table missing or DB down: don't block
+  }
 }
 
 // ---------- tiny helpers for Vercel-style handlers ----------

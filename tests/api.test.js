@@ -1,4 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+const dbMock = vi.hoisted(() => ({ configured: false, query: null }));
+vi.mock("../api/_lib/db.js", () => ({
+  dbConfigured: () => dbMock.configured,
+  dbSchema: () => "bhw",
+  T: t => `"bhw"."${t}"`,
+  query: (...a) => dbMock.query(...a)
+}));
 import { callAI, parseJSON, checkAndCountUsage, aiConfig, fallbackModels } from "../api/_lib/ai.js";
 import healthHandler from "../api/health.js";
 import quickHandler from "../api/quick.js";
@@ -16,8 +23,8 @@ const quotaDetails = (quotaId, retry) => [
 ];
 const anthropicReply = obj => ({ ok: true, status: 200, json: async () => ({ content: [{ type: "text", text: "Here you go:\n" + JSON.stringify(obj) }] }), headers: new Map() });
 function mockRes() { const r = { statusCode: 0, headers: {}, body: "" }; r.setHeader = (k, v) => { r.headers[k] = v; }; r.end = b => { r.body = b; }; return r; }
-const ENV = ["AI_FIRST_TRY_MS", "AI_TIMEOUT_MS", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AI_PROVIDER", "AI_MODEL", "GEMINI_BASE_URL", "GEMINI_THINKING_BUDGET", "VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY", "AI_DAILY_LIMIT"];
-beforeEach(() => { vi.restoreAllMocks(); ENV.forEach(k => delete process.env[k]); process.env.GEMINI_FALLBACK_MODELS = "none"; });
+const ENV = ["AI_FIRST_TRY_MS", "AI_TIMEOUT_MS", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AI_PROVIDER", "AI_MODEL", "GEMINI_BASE_URL", "GEMINI_THINKING_BUDGET", "AI_DAILY_LIMIT"];
+beforeEach(() => { vi.restoreAllMocks(); ENV.forEach(k => delete process.env[k]); process.env.GEMINI_FALLBACK_MODELS = "none"; dbMock.configured = false; dbMock.query = async () => ({ rows: [] }); });
 
 describe("AI provider layer (Gemini default)", () => {
   it("defaults to Gemini 3.5 Flash", () => {
@@ -223,21 +230,41 @@ describe("/api/health", () => {
 
 describe("daily usage cap", () => {
   it("blocks when the limit is reached", async () => {
-    process.env.GEMINI_API_KEY = "k";
-    process.env.VITE_SUPABASE_URL = "https://x.supabase.co"; process.env.VITE_SUPABASE_ANON_KEY = "eyJ.x"; process.env.AI_DAILY_LIMIT = "5";
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, headers: { get: () => "*/5" } });
+    process.env.GEMINI_API_KEY = "k"; process.env.AI_DAILY_LIMIT = "5";
+    dbMock.configured = true;
+    const calls = [];
+    dbMock.query = async (sql, params) => { calls.push(sql); return { rows: [{ used: "5" }] }; };
     await expect(checkAndCountUsage("generate")).rejects.toMatchObject({ code: "app_limit" });
+    expect(calls).toHaveLength(1); // counted, but nothing inserted
   });
-  it("doesn't block when the usage table is missing", async () => {
+  it("counts one request when under the limit", async () => {
+    process.env.GEMINI_API_KEY = "k"; process.env.AI_DAILY_LIMIT = "5";
+    dbMock.configured = true;
+    const calls = [];
+    dbMock.query = async (sql, params) => { calls.push([sql, params]); return { rows: [{ used: "2" }] }; };
+    await expect(checkAndCountUsage("generate")).resolves.toBeUndefined();
+    expect(calls[1][0]).toMatch(/insert into "bhw"\."ai_usage"/);
+    expect(calls[1][1]).toEqual(["generate"]);
+  });
+  it("doesn't block when the usage table is missing or the database is down", async () => {
     process.env.GEMINI_API_KEY = "k";
-    process.env.VITE_SUPABASE_URL = "https://x.supabase.co"; process.env.VITE_SUPABASE_ANON_KEY = "eyJ.x";
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network"));
+    dbMock.configured = true;
+    dbMock.query = async () => { throw Object.assign(new Error("relation does not exist"), { code: "no_tables" }); };
     await expect(checkAndCountUsage("generate")).resolves.toBeUndefined();
   });
+  it("skips counting when no database is set up", async () => {
+    process.env.GEMINI_API_KEY = "k";
+    let called = false;
+    dbMock.query = async () => { called = true; return { rows: [] }; };
+    await expect(checkAndCountUsage("generate")).resolves.toBeUndefined();
+    expect(called).toBe(false);
+  });
   it("doesn't count usage when no key is set", async () => {
-    const f = vi.spyOn(globalThis, "fetch");
+    dbMock.configured = true;
+    let called = false;
+    dbMock.query = async () => { called = true; return { rows: [] }; };
     await expect(checkAndCountUsage("generate")).rejects.toMatchObject({ code: "no_key" });
-    expect(f).not.toHaveBeenCalled();
+    expect(called).toBe(false);
   });
 });
 

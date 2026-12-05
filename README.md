@@ -1,6 +1,6 @@
 # BHW Marketplace Thread Builder (React)
 
-Build BlackHatWorld marketplace threads visually for your 4 accounts (Rebel Phantom, ZenWolf, KarmaLabs, JessiPinkme), save them to Supabase, and export XenForo 2 BBCode.
+Build BlackHatWorld marketplace threads visually for your 4 accounts (Rebel Phantom, ZenWolf, KarmaLabs, JessiPinkme), save them to your DigitalOcean Postgres database, and export XenForo 2 BBCode.
 
 ## Run it
 
@@ -13,26 +13,39 @@ npm run dev
 
 Open the address it prints (usually http://localhost:5173).
 
-## Database (Supabase)
+## Database (DigitalOcean Postgres)
 
-Nothing is asked in the app. The connection lives in the `.env` file:
+Threads, account branding, competitor research, the image library and the AI usage log live in the
+`bhw` schema of the DigitalOcean database `telegram-channel-db`. The browser never connects to the
+database: it calls the app's own `/api/db` function, and only that server function knows the password.
+
+Set these in `.env` (for `npm run dev`) and in Vercel → Settings → Environment Variables (Production + Preview):
+
+```
+DATABASE_URL=postgresql://doadmin:PASSWORD@HOST:25060/telegram-channel-db?sslmode=require
+DB_SCHEMA=bhw
+```
+
+* Never prefix these with `VITE_` (that would put them in the browser).
+* If your password has `#` or `@`, write them as `%23` and `%40` in the URL.
+* Run `db/digitalocean_setup.sql` once: `psql "$DATABASE_URL" -f db/digitalocean_setup.sql`.
+  It only creates what's missing (for example the `ai_usage` table) and never deletes data.
+* The database only accepts connections from addresses listed under **Network Access (trusted sources)** in DigitalOcean.
+  Your PC's address is needed for `npm run dev`; Vercel's servers have no fixed address (see below).
+* `GET /api/health?probe=1` shows whether the server can reach the database (`dbProbe`).
+
+## Images (Supabase Storage)
+
+Image files are still uploaded to the public `bhw-images` bucket in Supabase, so links in threads you've
+already posted keep working. Only these browser settings are needed for that:
 
 ```
 VITE_SUPABASE_URL=https://urttmjivhzcqrgsuahme.supabase.co
-VITE_SUPABASE_ANON_KEY=        <- paste your ANON / publishable key here
+VITE_SUPABASE_ANON_KEY=        <- ANON / publishable key (never the service_role key; the app refuses it)
 VITE_SUPABASE_BUCKET=bhw-images
 ```
 
-* Use the **anon / publishable** key (Supabase → Project Settings → API Keys). Never the service_role key; the app refuses it.
-* Run `supabase_setup.sql` once in Supabase → SQL Editor (creates the tables, permissions and the public image bucket).
-* Restart `npm run dev` after changing `.env`.
-
-When you click **Save**, the thread goes to the `bhw_threads` table, and images uploaded from your computer are put in the `bhw-images` bucket, which gives them public links BHW can display.
-
-## Database update (Phase 1)
-
-Existing project: run `supabase/migrations/002_phase1_services.sql` once in Supabase -> SQL Editor.
-New project: run `supabase_setup.sql` instead.
+Restart `npm run dev` after changing `.env`.
 
 ## AI: competitor research + thread generator
 
@@ -94,7 +107,7 @@ The `.env` values are baked in at build time, so rebuild after changing the key.
 
 ## Moving your work from the old single-file version
 
-Threads you saved to Supabase load automatically. For anything that's only in the old file's browser storage:
+Threads you saved to the database load automatically. For anything that's only in the old file's browser storage:
 old app → ⋯ → **Download backup**, then this app → ⋯ → **Restore backup**.
 
 ## Where things are
@@ -103,13 +116,15 @@ old app → ⋯ → **Download backup**, then this app → ⋯ → **Restore bac
 |---|---|
 | `src/lib/core.js` | Data model, BBCode compiler, BHW preview renderer, branding analysis, built-in AI generator, your 4 accounts + logos |
 | `src/lib/ai.js` | Quick form generator (calls `/api/quick` on the server) |
-| `src/lib/supabase.js` | Database + image storage |
+| `src/lib/supabase.js` | Database calls (through `/api/db`) + image uploads (Supabase Storage) |
 | `src/lib/storage.js` | Browser storage (IndexedDB) so work survives refresh |
 | `src/store.js` | App state, undo/redo, saved-thread library, database sync |
 | `src/components/` | Toolbar, element list, canvas (drag & drop, resize), settings panel, modals |
 | `src/components/pages/` | Dashboard, Accounts (services + branding), Saved Threads |
 | `src/components/NavRail.jsx` | Left navigation (Dashboard, Accounts, Builder, Saved) |
-| `supabase/migrations/` | Database updates to run once in the SQL Editor |
+| `db/digitalocean_setup.sql` | Creates any missing tables in the `bhw` schema (safe to re-run) |
+| `api/db.js`, `api/_lib/db.js` | Server-side database access (fixed list of actions, no SQL from the browser) |
+| `supabase_setup.sql`, `supabase/migrations/` | Old Supabase setup (only the image bucket is still used) |
 | `api/` | Server functions: AI analysis/generation (key stays on the server), thread fetching, usage cap. `api/_lib/providers/` = Gemini (default), Anthropic, OpenAI |
 | `src/lib/graphics.js` | Free branded graphics (banner, services, features, packages, process, CTA) |
 | `src/lib/pipeline.js` | Competitor → original thread → graphics → editor |

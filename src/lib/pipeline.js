@@ -2,18 +2,18 @@
 import { normalizeBlock, createBlockData, uid } from "./core.js";
 import { renderGraphic, defaultSpec, GRAPHIC_KINDS } from "./graphics.js";
 import { apiGenerate } from "./api.js";
-import { dbReady, dbUploadImage, dbInsertImage } from "./supabase.js";
+import { dbReady, storageReady, dbUploadImage, dbInsertImage } from "./supabase.js";
 import { blockPlainText, copyOverlaps } from "./research.js";
 
 const slug = s => String(s || "account").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "account";
 
-// Draw a graphic and give it a permanent link (Supabase Storage) when the database is connected
+// Draw a graphic and give it a permanent link (Supabase Storage) when image storage is set up; log it in the database
 export async function makeGraphic(spec, acc, variant = 0, opts = {}) {
   const dataUrl = await renderGraphic(spec, acc, variant, opts);
-  if (!dbReady) return { localData: dataUrl, url: "" };
+  if (!storageReady) return { localData: dataUrl, url: "" };
   try {
     const url = await dbUploadImage(dataUrl, `${slug(acc.name)}/graphics`);
-    dbInsertImage({ account_slot: acc.slot, kind: spec.kind, instructions: spec.instructions || "", spec, url }).catch(() => {});
+    if (dbReady) dbInsertImage({ account_slot: acc.slot, kind: spec.kind, instructions: spec.instructions || "", spec, url }).catch(() => {});
     return { localData: "", url };
   } catch (e) {
     console.warn("Graphic upload failed, keeping it in the browser:", e.message);

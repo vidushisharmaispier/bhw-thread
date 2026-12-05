@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useStore, activeAcc, imageRefs } from "../../store.js";
 import { exportBBCode, compileThread, createBlockData, imgSrcFor, imgStatus } from "../../lib/core.js";
-import { dbReady } from "../../lib/supabase.js";
+import { storageReady } from "../../lib/supabase.js";
 import { StatusBadge } from "../controls.jsx";
 import Modal from "./Modal.jsx";
 
@@ -21,7 +21,7 @@ function ImagesList({ acc }) {
     <details className="adv" open={needs > 0}>
       <summary>Images ({refs.length}){needs ? `: ${needs} need a hosted link` : ": all ready"}</summary>
       <div style={{ marginTop: 8, padding: "0 11px 11px" }}>
-        {needs > 0 && dbReady && (
+        {needs > 0 && storageReady && (
           <button className="btn btn-sm btn-accent btn-block" style={{ marginBottom: 8 }} disabled={busy}
             onClick={async () => { setBusy(true); const n = await st().uploadLocalImages(); setBusy(false); if (n) st().toast(`${n} image(s) uploaded. Links are set`); }}>
             {busy ? "Uploading…" : `☁ Upload ${needs} image(s) and get links`}
@@ -56,7 +56,7 @@ export default function ExportModal() {
 
   const warnings = [];
   if (manual) warnings.push(["warn", <>You're exporting your <b>manually edited BBCode</b>. Changes made in the editor since then are not included. Use "Regenerate from design" to rebuild it.</>]);
-  if (local && !manual) warnings.push(["warn", <><b>{local} image(s) only exist in this browser.</b> They're exported as REPLACE-WITH-HOSTED-URL placeholders. Paste a link for each below{dbReady ? ", or upload them to get links" : ""}.</>]);
+  if (local && !manual) warnings.push(["warn", <><b>{local} image(s) only exist in this browser.</b> They're exported as REPLACE-WITH-HOSTED-URL placeholders. Paste a link for each below{storageReady ? ", or upload them to get links" : ""}.</>]);
   if (!acc.threadTitle?.trim()) warnings.push(["info", "No thread title yet. Add one at the top of the editor."]);
   if (text.length > 25000) warnings.push(["warn", "This is over 25,000 characters. XenForo's default limit is 25,000, so BHW may reject it. Solid headings use fewer characters than gradient ones."]);
   if (!warnings.length) warnings.push(["ok", "✓ Ready to paste into BHW. In the thread editor, switch to BBCode mode with the [ ] button, then paste."]);

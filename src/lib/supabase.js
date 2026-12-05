@@ -1,98 +1,77 @@
-// Supabase connection — configured only in the .env file, never in the interface.
-//   VITE_SUPABASE_URL=https://xxxx.supabase.co
-//   VITE_SUPABASE_ANON_KEY=<anon / publishable key>   (never the service_role key)
+// Data access for the browser.
+//  • Database (threads, accounts, competitors, image library): our own /api/db function, which talks to
+//    DigitalOcean Postgres on the server. The database password never reaches the browser.
+//  • Image files: still uploaded to Supabase Storage (public links that BHW can display), configured in .env:
+//      VITE_SUPABASE_URL=https://xxxx.supabase.co
+//      VITE_SUPABASE_ANON_KEY=<anon / publishable key>   (never the service_role key)
 import { createClient } from "@supabase/supabase-js";
 import { normalizeSupaUrl, keyProblem, normalizeLibEntry, dataUrlToBlob } from "./core.js";
 
-const URL_ = normalizeSupaUrl(import.meta.env.VITE_SUPABASE_URL || "");
-const KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || "").trim();
-export const BUCKET = (import.meta.env.VITE_SUPABASE_BUCKET || "bhw-images").trim();
-export const dbKeyProblem = keyProblem(KEY);
-export const dbReady = !!(URL_ && KEY && !dbKeyProblem);
-if (dbKeyProblem) console.error("[BHW] " + dbKeyProblem);
+// ---------- database (via /api/db) ----------
+// The single-file build has no server, so it keeps everything in the browser.
+export const dbReady = import.meta.env.MODE !== "single";
 
-export const supabase = dbReady ? createClient(URL_, KEY, { auth: { persistSession: false } }) : null;
-
-function check({ error }) {
-  if (!error) return;
-  let msg = error.message || String(error);
-  if (/does not exist|Could not find the table/i.test(msg)) msg = "Tables not found. Run supabase_setup.sql once";
-  if (/permission denied|row-level security/i.test(msg)) msg = "Permission denied. Run the Phase 1 SQL update once in Supabase";
-  if (/Could not find the '.*' column|column .* does not exist/i.test(msg)) msg = "The database needs the Phase 1 update. Run supabase/migrations/002_phase1_login_services.sql once";
-  throw new Error(msg);
+async function call(action, args = {}) {
+  let res;
+  try {
+    res = await fetch("/api/db", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...args }), signal: AbortSignal.timeout(30000) });
+  } catch (e) {
+    if (e?.name === "TimeoutError" || e?.name === "AbortError") throw new Error("The database didn't answer within 30 seconds. Try again");
+    throw new Error("Can't reach the app's server (database features need the Vercel version or npm run dev)");
+  }
+  const out = await res.json().catch(() => ({ error: `Server error (${res.status})` }));
+  if (!res.ok) {
+    const e = new Error(out.error || `Server error (${res.status})`);
+    e.status = res.status; e.code = out.code || null;
+    throw e;
+  }
+  return out.data;
 }
 
 const toRow = e => ({ id: e.id, account_slot: e.accountSlot, account_name: e.accountName, title: e.title, thread_title: e.threadTitle, is_template: e.isTemplate, status: e.status || "draft", blocks: e.blocks, bbcode: e.bbcode, created_at: e.createdAt, updated_at: e.updatedAt });
 const fromRow = r => normalizeLibEntry({ id: r.id, accountSlot: r.account_slot, accountName: r.account_name, title: r.title, threadTitle: r.thread_title, isTemplate: r.is_template, status: r.status, blocks: r.blocks, bbcode: r.bbcode, createdAt: r.created_at, updatedAt: r.updated_at, synced: true });
 
-export async function dbUpsertThread(entry) {
-  check(await supabase.from("bhw_threads").upsert(toRow(entry), { onConflict: "id" }));
+export async function dbUpsertThread(entry) { await call("upsertThread", { row: toRow(entry) }); }
+export async function dbDeleteThread(id) { await call("deleteThread", { id }); }
+export async function dbListThreads() { return ((await call("listThreads")) || []).map(fromRow); }
+export async function dbListAccounts() { return (await call("listAccounts")) || []; }
+export async function dbUpsertAccount(slot, data, updatedAt) { await call("upsertAccount", { slot, data, updatedAt }); }
+
+// ---------- dashboard counts ----------
+export async function dbCompetitorCounts() { return call("competitorCounts"); }
+
+// ---------- competitor research ----------
+export async function dbListCompetitors() { return (await call("listCompetitors")) || []; }
+export async function dbInsertCompetitor(row) {
+  try { return await call("insertCompetitor", { row }); }
+  catch (e) { if (e.code === "duplicate") throw new Error("This thread is already in your list"); throw e; }
 }
-export async function dbDeleteThread(id) {
-  check(await supabase.from("bhw_threads").delete().eq("id", id));
+export async function dbUpdateCompetitor(id, patch) {
+  try { return await call("updateCompetitor", { id, patch }); }
+  catch (e) { if (e.code === "duplicate") throw new Error("Another saved URL already points to this thread"); throw e; }
 }
-export async function dbListThreads() {
-  const res = await supabase.from("bhw_threads").select("*").order("updated_at", { ascending: false }).limit(500);
-  check(res);
-  return (res.data || []).map(fromRow);
-}
-export async function dbListAccounts() {
-  const res = await supabase.from("bhw_accounts").select("*");
-  check(res);
-  return res.data || [];
-}
-export async function dbUpsertAccount(slot, data, updatedAt) {
-  check(await supabase.from("bhw_accounts").upsert({ slot, data, updated_at: updatedAt }, { onConflict: "slot" }));
-}
+export async function dbDeleteCompetitor(id) { await call("deleteCompetitor", { id }); }
+
+// ---------- generated graphics library ----------
+export async function dbInsertImage(row) { return call("insertImage", { row }); }
+export async function dbListImages(accountSlot) { return (await call("listImages", { accountSlot })) || []; }
+
+// ---------- image files (Supabase Storage) ----------
+const URL_ = normalizeSupaUrl(import.meta.env.VITE_SUPABASE_URL || "");
+const KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || "").trim();
+export const BUCKET = (import.meta.env.VITE_SUPABASE_BUCKET || "bhw-images").trim();
+export const storageKeyProblem = keyProblem(KEY);
+export const storageReady = !!(URL_ && KEY && !storageKeyProblem);
+if (KEY && storageKeyProblem) console.error("[BHW] " + storageKeyProblem);
+const storage = storageReady ? createClient(URL_, KEY, { auth: { persistSession: false } }) : null;
+
 // Upload a browser-only image and return its public URL (BHW can display it)
 export async function dbUploadImage(dataUrl, folder) {
+  if (!storage) throw new Error("Image uploads need VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env");
   const blob = dataUrlToBlob(dataUrl);
   const ext = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg");
   const path = `${folder || "images"}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const res = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: blob.type, upsert: true, cacheControl: "31536000" });
+  const res = await storage.storage.from(BUCKET).upload(path, blob, { contentType: blob.type, upsert: true, cacheControl: "31536000" });
   if (res.error) throw new Error(res.error.message);
-  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
-}
-
-// ---------- dashboard counts ----------
-export async function dbCompetitorCounts() {
-  const total = await supabase.from("competitor_threads").select("id", { count: "exact", head: true });
-  check(total);
-  const done = await supabase.from("competitor_threads").select("id", { count: "exact", head: true }).eq("status", "analyzed");
-  check(done);
-  return { total: total.count || 0, analyzed: done.count || 0 };
-}
-
-// ---------- competitor research ----------
-export async function dbListCompetitors() {
-  const res = await supabase.from("competitor_threads").select("*").order("created_at", { ascending: false }).limit(500);
-  check(res);
-  return res.data || [];
-}
-export async function dbInsertCompetitor(row) {
-  const res = await supabase.from("competitor_threads").insert(row).select().single();
-  if (res.error && /duplicate|unique/i.test(res.error.message)) throw new Error("This thread is already in your list");
-  check(res);
-  return res.data;
-}
-export async function dbUpdateCompetitor(id, patch) {
-  const res = await supabase.from("competitor_threads").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).select().single();
-  if (res.error && /duplicate|unique/i.test(res.error.message)) throw new Error("Another saved URL already points to this thread");
-  check(res);
-  return res.data;
-}
-export async function dbDeleteCompetitor(id) { check(await supabase.from("competitor_threads").delete().eq("id", id)); }
-
-// ---------- generated graphics library ----------
-export async function dbInsertImage(row) {
-  const res = await supabase.from("bhw_images").insert(row).select().single();
-  check(res);
-  return res.data;
-}
-export async function dbListImages(accountSlot) {
-  let q = supabase.from("bhw_images").select("*").order("created_at", { ascending: false }).limit(60);
-  if (accountSlot) q = q.eq("account_slot", accountSlot);
-  const res = await q;
-  check(res);
-  return res.data || [];
+  return storage.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 }
