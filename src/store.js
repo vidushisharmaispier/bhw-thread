@@ -226,6 +226,8 @@ export const useStore = create(immer((set, get) => ({
   closeModal: () => set(s => { s.modal = null; }),
   setLeftTab: t => set(s => { s.leftTab = t; }),
   select: id => set(s => { s.selectedId = id; }),
+  inlineAll: (() => { try { return localStorage.getItem("bhw.inlineAll") === "1"; } catch { return false; } })(),
+  toggleInlineAll: () => set(s => { s.inlineAll = !s.inlineAll; try { localStorage.setItem("bhw.inlineAll", s.inlineAll ? "1" : "0"); } catch {} }),
   togglePreviewTheme: () => set(s => { s.data.previewTheme = s.data.previewTheme === "light" ? "dark" : "light"; }),
 
   // ================= history =================

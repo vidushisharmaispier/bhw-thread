@@ -1,4 +1,5 @@
 import InlineBlock, { canInline, lastClick } from "./InlineEdit.jsx";
+import { bbcodeToBlocks } from "../lib/bbimport.js";
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore, activeAcc } from "../store.js";
 import { BLOCK_LABEL, compileBlock, makeCtx, renderBBCode, escapeHtml, readAndCompressImage, createBlockData } from "../lib/core.js";
@@ -45,6 +46,9 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
   const [drop, setDrop] = useState(null);
   const [handle, setHandle] = useState(null);
   const html = useMemo(() => blockHTML(b, ctxAcc), [b, ctxAcc]);
+  const inlineAll = useStore(s => s.inlineAll);
+  const [rawEdit, setRawEdit] = useState(false); // custom BBCode that can't be split: edit the code in place
+  const editing = (canInline(b) || (b.type === "custom" && rawEdit && selected)) && (selected || inlineAll);
 
   // corner handle for resizing the selected image
   useLayoutEffect(() => {
@@ -111,9 +115,31 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
   };
 
   return (
-    <div ref={nodeRef} className={"blk" + (selected ? " selected" : "") + (drop ? " drop-" + drop : "")} data-id={b.id} draggable={!(selected && canInline(b))}
+    <div ref={nodeRef} className={"blk" + (selected ? " selected" : "") + (drop ? " drop-" + drop : "")} data-id={b.id} draggable={!editing}
       onClick={e => { if (e.target.closest("a")) e.preventDefault(); if (e.target.closest(".blk-tools")) return; e.stopPropagation(); if (!selected) { lastClick.x = e.clientX; lastClick.y = e.clientY; lastClick.t = Date.now(); st().select(b.id); } }}
-      onDoubleClick={e => { if (selected && canInline(b)) return; e.preventDefault(); const f = document.querySelector(".right-body [data-primary]"); if (f) { f.focus(); f.select?.(); } }}
+      onDoubleClick={e => {
+        if (b.type === "custom" && !rawEdit) {
+          // raw BBCode -> normal editable sections, ready to type in (cursor where you double-clicked)
+          e.preventDefault();
+          lastClick.x = e.clientX; lastClick.y = e.clientY; lastClick.t = Date.now();
+          const parts = bbcodeToBlocks(b.bbcode);
+          if (parts.length && !(parts.length === 1 && parts[0].type === "custom")) {
+            // remember the words under the mouse, so the cursor lands there after the split
+            const r = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+            const node = r?.startContainer?.nodeType === 3 ? r.startContainer : null;
+            const full = node ? node.nodeValue : "";
+            const at = node ? r.startOffset : 0;
+            const from = Math.max(0, at - 12);
+            const snippet = full.slice(from, Math.min(full.length, at + 12));
+            st().importBBCode(b.bbcode, { replaceId: b.id });
+            const acc = activeAcc(useStore.getState());
+            const target = snippet.trim().length >= 3 && acc.blocks.find(x => parts.length && JSON.stringify(x).includes(snippet.trim()));
+            if (target) { lastClick.snippet = snippet; lastClick.offset = at - from; lastClick.t = Date.now(); st().select(target.id); }
+          }
+          else { st().select(b.id); setRawEdit(true); }
+          return;
+        }
+        if (editing) return; e.preventDefault(); const f = document.querySelector(".right-body [data-primary]"); if (f) { f.focus(); f.select?.(); } }}
       onDragStart={e => { if (e.target !== nodeRef.current) return; dnd.data = { kind: "move", id: b.id }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", b.id); nodeRef.current.classList.add("dragging"); }}
       onDragEnd={() => { nodeRef.current?.classList.remove("dragging"); dnd.data = null; setDrop(null); clearDropMarkers(); }}
       onDragOver={e => {
@@ -126,15 +152,15 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
       }}
       onDragLeave={e => { if (!nodeRef.current.contains(e.relatedTarget)) setDrop(null); }}
       onDrop={onDrop}>
-      <div className="blk-tag" title="Drag to move">⠿ {BLOCK_LABEL[b.type]}</div>
+      <div className="blk-tag" title="Drag to move">⠿ {BLOCK_LABEL[b.type]}{b.type === "custom" && !editing ? " · double-click to edit" : ""}</div>
       <div className="blk-tools">
         <button title="Move up (Alt+↑)" disabled={index === 0} onClick={e => { e.stopPropagation(); st().moveBlock(b.id, -1); }}>↑</button>
         <button title="Move down (Alt+↓)" disabled={index === count - 1} onClick={e => { e.stopPropagation(); st().moveBlock(b.id, 1); }}>↓</button>
         <button title="Duplicate (Ctrl+D)" onClick={e => { e.stopPropagation(); st().duplicateBlock(b.id); }}>⧉</button>
         <button className="del" title="Delete (Del)" onClick={e => { e.stopPropagation(); st().deleteBlock(b.id); }}>✕</button>
       </div>
-      {selected && canInline(b)
-        ? <div className="blk-content blk-editing" onDragStart={e => { e.preventDefault(); e.stopPropagation(); }}><InlineBlock b={b} acc={ctxAcc} /></div>
+      {editing
+        ? <div className="blk-content blk-editing" onDragStart={e => { e.preventDefault(); e.stopPropagation(); }}><InlineBlock b={b} acc={ctxAcc} focus={selected} /></div>
         : <div className="blk-content" dangerouslySetInnerHTML={{ __html: html }} />}
       {handle && <div className="img-resize-handle" title="Drag to resize" style={{ display: "block", left: handle.left, top: handle.top }} onMouseDown={startResize} />}
     </div>
@@ -145,6 +171,7 @@ export default function Canvas() {
   const acc = useStore(activeAcc);
   const selectedId = useStore(s => s.selectedId);
   const previewTheme = useStore(s => s.data.previewTheme);
+  const inlineAll = useStore(s => s.inlineAll);
   const st = useStore.getState;
   const [endOver, setEndOver] = useState(false);
   const [fileOver, setFileOver] = useState(false);
@@ -165,6 +192,7 @@ export default function Canvas() {
         <RegenTitle />
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <span className="hint">{acc.blocks.length ? `${acc.blocks.length} section${acc.blocks.length === 1 ? "" : "s"}` : ""}</span>
+          <button className={"btn btn-sm" + (inlineAll ? " btn-accent" : "")} title="Edit every section right on the post (no clicking section by section)" onClick={() => st().toggleInlineAll()}>✎ {inlineAll ? "Editing all" : "Edit all"}</button>
           <button className="btn btn-sm btn-ghost" title={previewTheme === "light" ? "Preview in dark mode" : "Preview in light mode"} onClick={() => st().togglePreviewTheme()}>{previewTheme === "light" ? "🌙" : "☀️"}</button>
           <button className="btn btn-sm" onClick={() => { if (!acc.blocks.length || confirm("Start a new blank thread? Save the current one first if you want to keep it.")) st().newThread(); }}>＋ New thread</button>
         </div>

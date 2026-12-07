@@ -582,7 +582,7 @@
 /* ---------- inline editing on the post ---------- */
 .blk-editing { cursor: text; }
 .rt-inline { position: relative; }
-.rt-inline > .rt-bar { position: sticky; top: 0; z-index: 30; margin: 14px 0 8px; width: fit-content; max-width: 100%; background: var(--ui-panel, #fff); border: 1px solid var(--ui-border); border-radius: 8px; padding: 4px 6px; box-shadow: 0 4px 14px rgba(0,0,0,.16); }
+.rt-inline > .rt-bar { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 40; width: max-content; flex-wrap: nowrap; background: var(--ui-panel, #fff); border: 1px solid var(--ui-border); border-radius: 8px; padding: 4px 6px; box-shadow: 0 4px 14px rgba(0,0,0,.22); }
 .rt-editor-inline { outline: none; white-space: pre-wrap; word-break: break-word; min-height: 1.5em; line-height: 1.55; }
 .rt-editor-inline > div { min-height: 1.4em; }
 .rt-editor-inline a { color: #60a5fa; text-decoration: underline; }
@@ -593,3 +593,38 @@
 .inline-plain:empty::before { content: attr(data-ph); opacity: .4; font-style: italic; }
 .inline-quote { border-left: 3px solid #94A3B8; padding: 8px 12px; background: rgba(127,127,127,.08); border-radius: 4px; }
 .inline-box { border: 1px solid; border-radius: 6px; padding: 10px 12px; }
+
+/* inline editing: lists, tables, packages… */
+.rt-inline > .rt-bar { display: none; }
+.rt-inline:focus-within > .rt-bar { display: flex; }
+.inline-list { display: flex; flex-direction: column; gap: 2px; }
+.inline-li { display: flex; gap: 6px; align-items: baseline; }
+.inline-li .inline-plain { flex: 1; }
+.inline-bullet { flex: none; min-width: 14px; text-align: right; }
+.inline-x { visibility: hidden; border: none; background: transparent; color: #94A3B8; cursor: pointer; font-size: 11px; padding: 0 4px; }
+.inline-li:hover .inline-x, .inline-faq:hover .inline-x, th:hover .inline-x, tr:hover .inline-x, .inline-tier:hover .tier-x { visibility: visible; }
+.inline-x:hover { color: #EF4444; }
+.inline-add { border: 1px dashed rgba(127,127,127,.45); background: transparent; color: inherit; opacity: .75; border-radius: 4px; font-size: 11px; padding: 2px 8px; cursor: pointer; margin-top: 4px; }
+.inline-add:hover { opacity: 1; border-color: var(--ui-accent); }
+.inline-tiers { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
+.inline-tier { position: relative; flex: 1 1 160px; border: 1px solid; border-radius: 6px; padding: 10px 8px 6px; }
+.tier-x { position: absolute; top: 2px; right: 2px; }
+.tier-add { align-self: center; }
+.inline-check { display: block; font-size: 10.5px; opacity: .7; text-align: center; margin-top: 4px; cursor: pointer; }
+.inline-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.inline-table th, .inline-table td { border: 1px solid rgba(127,127,127,.35); padding: 4px 6px; position: relative; }
+.inline-table th { font-weight: 700; }
+.inline-table .inline-col-add { border: none; width: 26px; padding: 0; }
+.inline-spoiler { border: 1px solid rgba(127,127,127,.35); border-radius: 4px; }
+.inline-spoiler-head { padding: 6px 10px; background: rgba(127,127,127,.12); }
+.inline-spoiler > .rt, .inline-spoiler > .inline-code { margin: 8px 10px; }
+.inline-faq { border-bottom: 1px solid rgba(127,127,127,.2); padding: 6px 0; }
+.inline-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.inline-gallery figure { margin: 0; }
+.inline-gallery img { width: 100%; border-radius: 4px; display: block; }
+.inline-noimg { height: 80px; border: 1px dashed rgba(127,127,127,.4); border-radius: 4px; display: grid; place-items: center; font-size: 11px; opacity: .6; }
+.inline-chips { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; justify-content: center; padding: 6px 0; }
+.inline-chips button { border: 1px solid rgba(127,127,127,.4); background: transparent; color: inherit; border-radius: 14px; font-size: 11px; padding: 3px 10px; cursor: pointer; }
+.inline-chips button.on { background: var(--ui-accent); border-color: var(--ui-accent); color: var(--ui-accent-ink, #111); }
+.inline-code { width: 100%; font: 12px/1.45 Consolas, "Courier New", monospace; background: rgba(0,0,0,.25); color: inherit; border: 1px solid rgba(127,127,127,.4); border-radius: 4px; padding: 6px 8px; resize: vertical; }
+.inline-table th .inline-x { position: absolute; top: 2px; right: 2px; }
