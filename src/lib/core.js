@@ -550,6 +550,13 @@ export function compileBlock(b, ctx) {
     case "comparison": {
       const headers = b.headers || [];
       if (!headers.length) return "";
+      if (b.style === "plain") {
+        const ht = b.headTag === "td" ? "td" : "th";
+        const ttl = b.title?.trim() ? `[CENTER][FONT=Courier New][SIZE=2][COLOR=${t.primary}]— ${b.title.trim().toUpperCase()} —[/COLOR][/SIZE][/FONT][/CENTER]\n` : "";
+        const head = `[TR]\n${headers.map(h => `[${ht}]${String(h ?? "").trim()}[/${ht}]`).join("\n")}\n[/TR]`;
+        const body = (b.rows || []).map(r => `[TR]\n${headers.map((_, ci) => `[td]${String(r[ci] ?? "").trim()}[/td]`).join("\n")}\n[/TR]`).join("\n");
+        return `${ttl}[TABLE${b.tableAttr || ""}]\n${head}${body ? "\n" + body : ""}\n[/TABLE]`;
+      }
       const hi = Number.isInteger(b.highlightCol) ? b.highlightCol : -1;
       const title = b.title?.trim() ? `[CENTER][FONT=Courier New][SIZE=2][COLOR=${t.primary}]— ${b.title.trim().toUpperCase()} —[/COLOR][/SIZE][/FONT][/CENTER]\n` : "";
       const fmtCell = (c, ci) => {

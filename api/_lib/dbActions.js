@@ -87,10 +87,11 @@ const actions = {
     const q = insertSql("bhw_images", row, pick(row, IMAGE_COLS));
     return one(await query(q.text, q.values));
   },
-  async listImages({ accountSlot }) {
+  async listImages({ accountSlot, limit }) {
     const has = accountSlot !== undefined && accountSlot !== null && accountSlot !== "";
+    const n = Math.min(300, Math.max(1, Number(limit) || 60)); // image library asks for more; older callers get 60
     return (await query(
-      `select * from ${T("bhw_images")} ${has ? "where account_slot = $1" : ""} order by created_at desc limit 60`,
+      `select * from ${T("bhw_images")} ${has ? "where account_slot = $1" : ""} order by created_at desc limit ${n}`,
       has ? [accountSlot] : []
     )).rows;
   },

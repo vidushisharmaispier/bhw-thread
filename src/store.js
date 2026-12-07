@@ -9,7 +9,7 @@ import { kvGet, kvSet } from "./lib/storage.js";
 import { parseCompetitorUrl } from "./lib/research.js";
 import { bbcodeToBlocks } from "./lib/bbimport.js";
 import { apiFetchThread, apiAnalyze, apiHealth } from "./lib/api.js";
-import { dbReady, storageReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
+import { dbReady, storageReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbInsertImage, dbListImages, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
 
 export const activeAcc = s => s.data.accounts.find(a => a.id === s.data.activeAccountId) || s.data.accounts[0];
 
@@ -408,12 +408,46 @@ export const useStore = create(immer((set, get) => ({
       try {
         const url = await dbUploadImage(r.item.localData, folder);
         set(s => { const it = locate(activeAcc(s), r); if (it) { it.url = url; it.localData = ""; } });
+        // remember it in the image library (bhw_images) so it can be reused in other threads
+        if (dbReady && !r.item.gen) dbInsertImage({ account_slot: acc.slot, kind: "upload", url }).catch(() => {});
         ok++;
       } catch (e) { fail++; console.warn(e); }
     }
     if (ok) get().commit();
     if (fail) get().toast(`${fail} image(s) failed to upload. Check the storage bucket in Supabase`, { err: true });
     return ok;
+  },
+
+  // ================= image library (reuse images you already have) =================
+  libImages: { rows: [], loading: false, error: "", loadedAt: 0 },
+  loadImageLibrary: async (force = false) => {
+    const cur = get().libImages;
+    if (cur.loading || (!force && cur.loadedAt && Date.now() - cur.loadedAt < 60000)) return;
+    set(s => { s.libImages.loading = true; s.libImages.error = ""; });
+    try {
+      const rows = dbReady ? await dbListImages(undefined, 300) : [];
+      set(s => { s.libImages = { rows, loading: false, error: "", loadedAt: Date.now() }; });
+    } catch (e) {
+      set(s => { s.libImages.loading = false; s.libImages.error = e.message; s.libImages.loadedAt = Date.now(); });
+    }
+  },
+  // Use a library image: replaces the selected image, adds to the selected gallery / service, or inserts a new image section
+  useLibraryImage: url => {
+    const s0 = get();
+    const sel = activeAcc(s0).blocks.find(b => b.id === s0.selectedId);
+    if (sel?.type === "image") {
+      get().updateBlock(sel.id, d => { d.url = url; d.localData = ""; d.useAttach = false; d.attachId = ""; delete d.gen; }, false);
+      get().toast("Image replaced");
+    } else if (sel?.type === "gallery") {
+      get().updateBlock(sel.id, d => { d.items.push({ localData: "", url, attachId: "", useAttach: false, caption: "" }); }, false);
+      get().toast("Added to the gallery");
+    } else if (sel?.type === "service") {
+      get().updateBlock(sel.id, d => { d.image = { localData: "", url, attachId: "", useAttach: false }; }, false);
+      get().toast("Service image set");
+    } else {
+      get().insertBlocks([createBlockData("image", { url })]);
+      get().toast("Image added to the thread");
+    }
   },
 
   // ================= library (saved threads) =================

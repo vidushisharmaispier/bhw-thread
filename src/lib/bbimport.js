@@ -99,7 +99,8 @@ function imageBlock(attr, inner, align, link) {
 }
 
 function tableBlocks(attr, inner, raw, align, ctx) {
-  const rows = [...inner.matchAll(/\[TR\]([\s\S]*?)\[\/TR\]/gi)].map(r => [...r[1].matchAll(/\[(TD|TH)(?:[^\]]*)\]([\s\S]*?)\[\/\1\]/gi)].map(c => c[2]));
+  const rowTags = [];
+  const rows = [...inner.matchAll(/\[TR\]([\s\S]*?)\[\/TR\]/gi)].map(r => { const cells = [...r[1].matchAll(/\[(TD|TH)(?:[^\]]*)\]([\s\S]*?)\[\/\1\]/gi)]; rowTags.push((cells[0]?.[1] || "TD").toLowerCase()); return cells.map(c => c[2]); });
   if (!rows.length) return [custom("Table", raw)];
   // a one-cell table is usually a "box": text-only -> highlight box, otherwise read what's inside
   if (rows.length === 1 && rows[0].length === 1) {
@@ -114,9 +115,12 @@ function tableBlocks(attr, inner, raw, align, ctx) {
   }
   const cols = rows[0].length;
   const regular = cols >= 2 && rows.length >= 2 && rows.every(r => r.length === cols);
-  const simple = rows.every(r => r.every(c => !/\[(IMG|TABLE|SPOILER|LIST|MEDIA)/i.test(c) && stripBB(c).length <= 160));
-  if (regular && simple) {
-    return [createBlockData("comparison", { title: "", headers: rows[0].map(c => stripBB(c)), rows: rows.slice(1).map(r => r.map(c => stripBB(c))), highlightCol: -1 })];
+  const editable = rows.every(r => r.every(c => !/\[(IMG|TABLE|SPOILER|MEDIA|ATTACH|QUOTE|CODE)\b/i.test(c)));
+  if (regular && editable) {
+    // keep each cell's own formatting (colours, bold, lists): it's edited as rich text and written back as-is
+    const clean = c => c.replace(/^\s*\n|\n\s*$/g, "").trim();
+    return [createBlockData("comparison", { title: "", style: "plain", headTag: rowTags[0] === "th" ? "th" : "td", tableAttr: (attr || "").replace(/^=/, " ").trimEnd(),
+      headers: rows[0].map(clean), rows: rows.slice(1).map(r => r.map(clean)), highlightCol: -1 })];
   }
   return [custom("Table", raw)];
 }

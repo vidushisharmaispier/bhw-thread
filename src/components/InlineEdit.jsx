@@ -172,17 +172,21 @@ function InlineFields({ b, acc, focus }) {
   }
   if (b.type === "comparison") {
     const headers = b.headers || [], rows = b.rows || [];
+    const plain = b.style === "plain";
+    const Cell = ({ value, onChange, head }) => plain
+      ? <RichOrCode value={value} onChange={onChange} theme={t} style={{ fontFamily: bodyFont, fontSize: px(head ? "4" : "3") }} />
+      : <InlinePlain value={value} onChange={onChange} placeholder={head ? "Column" : "…"} />;
     return <div>
       <SectionLabel value={b.title} onChange={set("title")} color={t.primary} placeholder="TABLE TITLE (optional)" />
       <table className="inline-table"><thead><tr>
-        {headers.map((h, ci) => <th key={ci} style={{ color: t.primary }}>
-          <InlinePlain value={h} onChange={v => up(d => { d.headers[ci] = v; })} placeholder="Column" />
+        {headers.map((h, ci) => <th key={ci} style={{ color: plain ? undefined : t.primary, textAlign: plain ? "left" : undefined }}>
+          {Cell({ value: h, onChange: v => up(d => { d.headers[ci] = v; }), head: true })}
           {headers.length > 2 && <button type="button" className="inline-x" title="Remove column" onClick={e => { e.stopPropagation(); up(d => { d.headers.splice(ci, 1); d.rows.forEach(r => r.splice(ci, 1)); }); }}>✕</button>}
         </th>)}
         <th className="inline-col-add"><button type="button" className="inline-add" title="Add column" onClick={e => { e.stopPropagation(); up(d => { d.headers.push(""); d.rows.forEach(r => r.push("")); }); }}>＋</button></th>
       </tr></thead><tbody>
         {rows.map((r, ri) => <tr key={ri}>
-          {headers.map((_, ci) => <td key={ci}><InlinePlain value={r[ci]} onChange={v => up(d => { d.rows[ri][ci] = v; })} placeholder="…" /></td>)}
+          {headers.map((_, ci) => <td key={ci}>{Cell({ value: r[ci], onChange: v => up(d => { d.rows[ri][ci] = v; }) })}</td>)}
           <td className="inline-col-add"><button type="button" className="inline-x" title="Remove row" onClick={e => { e.stopPropagation(); up(d => { d.rows.splice(ri, 1); }); }}>✕</button></td>
         </tr>)}
       </tbody></table>

@@ -27,6 +27,14 @@ describe("visual text editor <-> BBCode", () => {
   it("cleans empty tags", () => { expect(tidy("[B][/B]a[I]b[/I][I]c[/I]")).toBe("a[I]bc[/I]"); expect(tidy("[B]a[/B][B]b[/B]")).toBe("[B]ab[/B]"); });
   it("sends images, tables and spoilers to BBCode mode", () => {
     expect(canEditVisually("[B]ok[/B] [Limited offer]")).toBe(true);
-    for (const t of ["[IMG]x[/IMG]", "[TABLE][TR][TD]a[/TD][/TR][/TABLE]", "[SPOILER]x[/SPOILER]", "[LIST][*]a[/LIST]"]) expect(canEditVisually(t)).toBe(false);
+    for (const t of ["[IMG]x[/IMG]", "[TABLE][TR][TD]a[/TD][/TR][/TABLE]", "[SPOILER]x[/SPOILER]"]) expect(canEditVisually(t)).toBe(false);
+    expect(canEditVisually("[LIST][*]a[/LIST]")).toBe(true);
+  });
+  it("edits lists as bullet lines and writes them back as [LIST]", () => {
+    const h = bbToHtml("Intro\n[LIST]\n[*][B]Mercury[/B] — US checking\n[*]Wise\n[/LIST]\n[LIST=1][*]one[/LIST]");
+    expect(h).toBe('<div>Intro</div><div data-li="ul"><b>Mercury</b> — US checking</div><div data-li="ul">Wise</div><div data-li="ol">one</div>');
+    const LI = (kind, kids) => { const n = E("DIV", { "data-li": kind }, kids); return n; };
+    const root = { childNodes: [E("DIV", {}, [T("Intro")]), LI("ul", [E("B", {}, [T("Mercury")]), T(" — US checking")]), LI("ul", [T("Wise")]), LI("ol", [T("one")])] };
+    expect(htmlToBB(root)).toBe("Intro\n[LIST]\n[*][B]Mercury[/B] — US checking\n[*]Wise\n[/LIST]\n[LIST=1]\n[*]one\n[/LIST]");
   });
 });

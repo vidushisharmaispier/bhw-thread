@@ -6,7 +6,19 @@ const INLINE = ["B", "I", "U", "S", "COLOR", "SIZE", "FONT", "URL"];
 const ALIGN = ["CENTER", "LEFT", "RIGHT"];
 const TOKEN = /\[(\/?)(B|I|U|S|COLOR|SIZE|FONT|URL|CENTER|LEFT|RIGHT)(=[^\]]*)?\]/gi;
 // tags the visual editor can't show: text containing them opens in BBCode mode
-const OTHER_TAGS = /\[\/?(IMG|TABLE|TR|TD|TH|SPOILER|ISPOILER|QUOTE|LIST|\*|CODE|ICODE|MEDIA|ATTACH|INDENT|HEADING|HR|USER|EMAIL|PLAIN|MEDIA)\b[^\]]*\]/i;
+const OTHER_TAGS = /\[\/?(IMG|TABLE|TR|TD|TH|SPOILER|ISPOILER|QUOTE|CODE|ICODE|MEDIA|ATTACH|INDENT|HEADING|HR|USER|EMAIL|PLAIN)\b[^\]]*\]/i;
+const LI = "\u0001LI:", OL = "\u0001OL:"; // line markers for list items while converting
+
+// [LIST][*]a[*]b[/LIST] -> one marked line per item (each item becomes its own editable bullet line)
+function listsToLines(src) {
+  return src.replace(/\[LIST(=1)?\]([\s\S]*?)\[\/LIST\]/gi, (m, num, inner, at, all) => {
+    const items = inner.split(/\[\*\]/).slice(1).map(x => x.replace(/\s*\n\s*/g, " ").trim());
+    const body = items.map(x => (num ? OL : LI) + x).join("\n");
+    const before = at > 0 && all[at - 1] !== "\n" ? "\n" : "";
+    const after = at + m.length < all.length && all[at + m.length] !== "\n" ? "\n" : "";
+    return before + body + after;
+  });
+}
 
 export function canEditVisually(bb) { return !OTHER_TAGS.test(String(bb || "")); }
 
@@ -74,7 +86,13 @@ function lineToHtml(line) {
   return `<div${style}>${html || "<br>"}</div>`;
 }
 
-export function bbToHtml(bb) { return splitLines(bb).map(lineToHtml).join(""); }
+export function bbToHtml(bb) {
+  return splitLines(listsToLines(String(bb || "").replace(/\r\n?/g, "\n"))).map(l => {
+    const m = l.match(/^((?:\[[^\]]+\])*)\u0001(LI|OL):/); // marker may sit after reopened tags
+    if (!m) return lineToHtml(l);
+    return lineToHtml(m[1] + l.slice(m[0].length)).replace("<div", `<div data-li="${m[2] === "OL" ? "ol" : "ul"}"`);
+  }).join("");
+}
 
 const XF_PX = { 1: 9, 2: 10, 3: 12, 4: 15, 5: 18, 6: 22, 7: 26 };
 function pxToXf(v) {
@@ -123,7 +141,7 @@ function inline(node) {
 }
 
 export function htmlToBB(root) {
-  const lines = [];
+  const lines = [];   // strings, or { li: "ul" | "ol", text } for list items
   let loose = null; // inline content before/between <div> lines
   const flushLoose = () => { if (loose !== null) { lines.push(loose); loose = null; } };
   for (const n of root.childNodes) {
@@ -131,6 +149,8 @@ export function htmlToBB(root) {
       flushLoose();
       const onlyBr = n.childNodes.length === 1 && n.firstChild.nodeName === "BR";
       let text = onlyBr ? "" : inline(n).replace(/\n$/, "");
+      const li = n.getAttribute ? n.getAttribute("data-li") : null;
+      if (li) { lines.push({ li, text: text.replace(/\n/g, " ") }); continue; }
       const al = (n.style?.textAlign || "").toLowerCase();
       if (text && (al === "center" || al === "right")) text = text.split("\n").map(t => `[${al.toUpperCase()}]${t}[/${al.toUpperCase()}]`).join("\n");
       lines.push(text);
@@ -142,7 +162,17 @@ export function htmlToBB(root) {
     }
   }
   flushLoose();
-  return tidy(lines.join("\n"));
+  // group list-item lines back into [LIST] blocks
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (typeof l === "string") { out.push(l); continue; }
+    const items = [];
+    while (i < lines.length && typeof lines[i] === "object" && lines[i].li === l.li) items.push(lines[i++].text);
+    i--;
+    out.push(`[LIST${l.li === "ol" ? "=1" : ""}]\n${items.map(x => `[*]${x}`).join("\n")}\n[/LIST]`);
+  }
+  return tidy(out.join("\n"));
 }
 
 // remove empty and doubled-up tags the browser leaves behind

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useStore, activeAcc } from "../store.js";
 import { BLOCK_DEFS, BLOCK_LABEL, PALETTE_GROUPS, blockSummary } from "../lib/core.js";
 import { dnd, clearDropMarkers } from "../lib/dnd.js";
+import ImageLibrary from "./ImageLibrary.jsx";
 
 function Palette() {
   const addBlock = useStore(s => s.addBlock);
@@ -93,9 +94,10 @@ export default function LeftPanel() {
     <aside className="left-pane">
       <div className="tabs">
         <button className={"tab" + (tab === "elements" ? " active" : "")} onClick={() => setTab("elements")}>Add</button>
+        <button className={"tab" + (tab === "images" ? " active" : "")} onClick={() => setTab("images")}>Images</button>
         <button className={"tab" + (tab === "library" ? " active" : "")} onClick={() => setTab("library")}>Saved threads</button>
       </div>
-      <div className="tab-body active">{tab === "elements" ? <Palette /> : <Library />}</div>
+      <div className="tab-body active">{tab === "elements" ? <Palette /> : tab === "images" ? <ImageLibrary /> : <Library />}</div>
     </aside>
   );
 }

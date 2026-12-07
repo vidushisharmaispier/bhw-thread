@@ -13,6 +13,17 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
   const visualOk = canEditVisually(value);
   const [mode, setMode] = useState(visualOk ? "visual" : "code");
   const ed = useRef(null);
+  const bar = useRef(null);
+  // inline toolbar: slide it left if it would stick out past the post's right edge
+  const placeBar = () => {
+    if (!inline || !bar.current || !ed.current) return;
+    bar.current.style.left = "0px";
+    const area = ed.current.closest(".bbWrapper") || ed.current.closest(".canvas-scroll") || document.body;
+    const ar = area.getBoundingClientRect();
+    bar.current.style.maxWidth = `${Math.floor(ar.width)}px`;
+    const br = bar.current.getBoundingClientRect();
+    if (br.width && br.right > ar.right) bar.current.style.left = `${Math.max(ar.left - br.left, ar.right - br.right)}px`;
+  };
   const lastOut = useRef(null);     // what we last sent up (so our own edits don't reset the caret)
   const savedRange = useRef(null);
 
@@ -68,6 +79,24 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
     emit();
   };
   const keep = e => e.preventDefault(); // toolbar buttons don't steal the cursor
+  // turn the current line(s) into bullets (or back into normal lines)
+  const toggleList = kind => {
+    ed.current.focus();
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    const lines = [...ed.current.children].filter(l => r.intersectsNode(l));
+    const allOn = lines.length && lines.every(l => l.getAttribute("data-li") === kind);
+    lines.forEach(l => allOn ? l.removeAttribute("data-li") : l.setAttribute("data-li", kind));
+    emit();
+  };
+  const onKeyDown = e => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    const sel = window.getSelection();
+    let n = sel.anchorNode;
+    while (n && n.parentNode !== ed.current) n = n.parentNode;
+    if (n?.nodeType === 1 && n.getAttribute("data-li") && !n.textContent.trim()) { e.preventDefault(); n.removeAttribute("data-li"); emit(); }
+  };
   const remember = () => { const s = window.getSelection(); if (s.rangeCount && ed.current?.contains(s.anchorNode)) savedRange.current = s.getRangeAt(0).cloneRange(); };
 
   const onPaste = e => {
@@ -89,7 +118,7 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
 
   return (
     <div className={"rt" + (inline ? " rt-inline" : "")} onClick={inline ? e => e.stopPropagation() : undefined}>
-      <div className="rt-bar">
+      <div className="rt-bar" ref={bar}>
         {mode === "visual" ? <>
           <button type="button" title="Bold (Ctrl+B)" onMouseDown={keep} onClick={() => cmd("bold")}><b>B</b></button>
           <button type="button" title="Italic (Ctrl+I)" onMouseDown={keep} onClick={() => cmd("italic")}><i>I</i></button>
@@ -106,6 +135,9 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
           <button type="button" title="Center" onMouseDown={keep} onClick={() => align("center")}>≡</button>
           <button type="button" title="Align right" onMouseDown={keep} onClick={() => align("right")}>⯈</button>
           <span className="rt-sep" />
+          <button type="button" title="Bullet list" onMouseDown={keep} onClick={() => toggleList("ul")}>•≡</button>
+          <button type="button" title="Numbered list" onMouseDown={keep} onClick={() => toggleList("ol")}>1.</button>
+          <span className="rt-sep" />
           <button type="button" title="Link" onMouseDown={keep} onClick={() => { remember(); const u = prompt("Link URL (leave empty to remove the link)", "https://"); if (u === null) return; if (savedRange.current) { const s = window.getSelection(); s.removeAllRanges(); s.addRange(savedRange.current); } cmd(u.trim() && u.trim() !== "https://" ? "createLink" : "unlink", u.trim()); }}>🔗</button>
           <button type="button" title="Clear formatting" onMouseDown={keep} onClick={() => { cmd("removeFormat"); cmd("unlink"); }}>⌫</button>
         </> : <span className="hint">BBCode</span>}
@@ -119,7 +151,7 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
       {mode === "visual"
         ? <div ref={ed} className={inline ? "rt-editor-inline" : "rt-editor" + (dark ? " dark" : "")} contentEditable suppressContentEditableWarning spellCheck
             data-primary={primary ? "1" : undefined} style={inline ? editorStyle : { minHeight: Math.max(3, rows) * 22 }}
-            onInput={emit} onBlur={() => { remember(); emit(); }} onKeyUp={remember} onMouseUp={remember} onPaste={onPaste} />
+            onInput={emit} onKeyDown={onKeyDown} onFocus={() => requestAnimationFrame(placeBar)} onBlur={() => { remember(); emit(); }} onKeyUp={remember} onMouseUp={remember} onPaste={onPaste} />
         : children}
       {mode === "visual" && !inline && <div className="hint">Click any line to edit it. Select words, or just put the cursor on a line, then pick a style.</div>}
     </div>

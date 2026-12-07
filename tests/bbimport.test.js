@@ -87,4 +87,31 @@ describe("BBCode import -> editable sections", () => {
     const p = bbcodeToBlocks("Hello there.\n\nSecond paragraph here.");
     expect(p.map(b => b.type)).toEqual(["paragraph", "paragraph"]);
   });
+  it("turns a table with lists in its cells into an editable table that keeps its look", async () => {
+    const { compileBlock, makeCtx, freshState, normalizeAccount } = await import("../src/lib/core.js");
+    const bb = `[TABLE]
+[TR]
+[TH][COLOR=#2DD4BF][B]GLOBAL NEO-BANKING STACK[/B][/COLOR][/TH]
+[TH][COLOR=#F59E0B][B]CHECKOUT & MERCHANT PLATFORMS[/B][/COLOR][/TH]
+[/TR]
+[TR]
+[TD][LIST]
+[*][COLOR=#FEF3C7][B]Mercury[/B] — Sleek US checking[/COLOR]
+[*][B]Wise Business[/B] — 40+ currencies
+[/LIST][/TD]
+[TD][LIST]
+[*][B]Stripe[/B] — Cards & Apple Pay
+[/LIST][/TD]
+[/TR]
+[/TABLE]`;
+    const [t] = bbcodeToBlocks(bb);
+    expect(t).toMatchObject({ type: "comparison", style: "plain", headTag: "th" });
+    expect(t.headers[0]).toBe("[COLOR=#2DD4BF][B]GLOBAL NEO-BANKING STACK[/B][/COLOR]");
+    expect(t.rows[0][0]).toContain("[*][COLOR=#FEF3C7][B]Mercury[/B]");
+    const acc = normalizeAccount(freshState().accounts[0], 0);
+    const out = compileBlock(t, makeCtx(acc, false));
+    expect(out).toContain("[TH][COLOR=#2DD4BF][B]GLOBAL NEO-BANKING STACK[/B][/COLOR][/TH]".replace(/TH\]/g, "th]"));
+    expect(out).toContain("[*][B]Stripe[/B] — Cards & Apple Pay");
+    expect(bbcodeToBlocks(out)[0]).toMatchObject({ type: "comparison", headers: t.headers, rows: t.rows }); // stable round trip
+  });
 });

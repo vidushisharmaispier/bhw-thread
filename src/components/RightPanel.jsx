@@ -78,6 +78,7 @@ function BlockForm({ b, acc }) {
     case "image":
       main = <>
         <Field label="Image"><ImageSource item={b} onPatch={(fn, co) => up(fn, co)} /></Field>
+        <button className="btn btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => st().setLeftTab("images")}>📚 Choose from your image library</button>
         <WidthControl width={b.width} onChange={(v, co) => up(d => { d.width = v; }, co)} />
         <Field label="Align"><Seg value={b.align} onChange={setNow("align")} options={ALIGN} /></Field>
         <Field label="Caption"><TextInput value={b.caption} onChange={set("caption")} /></Field>
@@ -111,6 +112,7 @@ function BlockForm({ b, acc }) {
         <div className="f-inline">
           <label className="btn btn-sm file-btn">⬆ Upload images<input type="file" accept="image/*" multiple onChange={addFiles} /></label>
           <button className="btn btn-sm" onClick={() => { const u = prompt("Image URL"); if (u) up(d => { d.items.push({ localData: "", url: u.trim(), attachId: "", useAttach: false, caption: "" }); }, false); }}>＋ Add URL</button>
+          <button className="btn btn-sm" onClick={() => st().setLeftTab("images")}>📚 From library</button>
         </div>
       </>;
       break;
@@ -118,6 +120,7 @@ function BlockForm({ b, acc }) {
     case "comparison":
       main = <>
         <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        {b.style === "plain" && <div className="notice info" style={{ margin: 0 }}>This table keeps its own colours and lists. Click any cell on the post to edit it like normal text. The boxes below show its BBCode.</div>}
         <GridEditor headers={b.headers} rows={b.rows} onChange={(fn, co = true) => up(fn, co)} />
         <div className="hint">Type ✔ / yes or ✘ / no in a cell to show colored check marks.</div>
       </>;
@@ -158,6 +161,7 @@ function BlockForm({ b, acc }) {
         <Row><Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field><Field label="Price (optional)"><TextInput value={b.price} onChange={set("price")} placeholder="from $49" /></Field></Row>
         <Field label="Description"><TextArea value={b.description} onChange={set("description")} rows={4} fmt theme={theme} /></Field>
         <Field label="Bullet points"><ListEditor items={b.bullets} onChange={v => up(d => { d.bullets = v; })} placeholder="What's included" addLabel="Add bullet" /></Field>
+        <button className="btn btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => st().setLeftTab("images")}>📚 Service image from your library</button>
       </>;
       more = <>
         <Field label="Icon"><TextInput value={b.icon} onChange={set("icon")} />

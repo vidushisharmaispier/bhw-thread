@@ -54,7 +54,7 @@ export async function dbDeleteCompetitor(id) { await call("deleteCompetitor", { 
 
 // ---------- generated graphics library ----------
 export async function dbInsertImage(row) { return call("insertImage", { row }); }
-export async function dbListImages(accountSlot) { return (await call("listImages", { accountSlot })) || []; }
+export async function dbListImages(accountSlot, limit) { return (await call("listImages", { accountSlot, limit })) || []; }
 
 // ---------- image files (Supabase Storage) ----------
 const URL_ = normalizeSupaUrl(import.meta.env.VITE_SUPABASE_URL || "");
