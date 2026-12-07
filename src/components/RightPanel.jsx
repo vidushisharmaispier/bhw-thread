@@ -220,7 +220,8 @@ function BlockForm({ b, acc }) {
       main = <>
         <Field label="Section name"><TextInput value={b.name} onChange={set("name")} /></Field>
         <Field label="BBCode"><TextArea value={b.bbcode} onChange={set("bbcode")} rows={14} mono fmt primary theme={theme} /></Field>
-        <div className="hint">Anything XenForo 2 supports works here: TABLE, SPOILER, ISPOILER, LIST, CODE, MEDIA, ATTACH…</div>
+        <button className="btn btn-sm btn-accent" style={{ alignSelf: "flex-start" }} onClick={() => st().importBBCode(b.bbcode, { replaceId: b.id })}>✂ Split into editable sections</button>
+        <div className="hint">Turns this BBCode into normal headings, text, images, tables and buttons you can edit one by one. Anything XenForo 2 supports works here: TABLE, SPOILER, ISPOILER, LIST, CODE, MEDIA, ATTACH…</div>
       </>;
       break;
     default:

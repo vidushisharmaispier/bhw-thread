@@ -14,10 +14,14 @@ import http from "node:http";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { runAction } from "../api/_lib/dbActions.js";
+import { handleTg } from "./tg-ext.mjs";
+import { runReadOnly } from "./ci-query.mjs";
 
 const MAX_BODY = 6 * 1024 * 1024; // Vercel can't send more than ~4.5 MB anyway
 const PORT = Number(process.env.PORT) || 8787;
 const currentKey = () => String(process.env.DB_PROXY_KEY || "").trim();
+const currentTgKey = () => String(process.env.TG_EXT_KEY || "").trim();
+const currentCiKey = () => String(process.env.CI_QUERY_KEY || "").trim();
 
 function json(res, status, obj) {
   const body = JSON.stringify(obj);
@@ -31,13 +35,18 @@ function keyOk(given, key) {
   return key.length >= 32 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function createHandler(run = runAction, getKey = currentKey) {
+export function createHandler(run = runAction, getKey = currentKey, getTgKey = currentTgKey, tg = handleTg, getCiKey = currentCiKey, ci = runReadOnly) {
   return async (req, res) => {
     const path = (req.url || "").split("?")[0];
     if (req.method === "GET" && path === "/health") return json(res, 200, { ok: true });
-    if (path !== "/api/db") return json(res, 404, { error: "Not found" });
+    const isTg = path === "/tg/sb";
+    const isCi = path === "/ci/query";
+    if (path !== "/api/db" && !isTg && !isCi) return json(res, 404, { error: "Not found" });
     if (req.method !== "POST") return json(res, 405, { error: "Use POST" });
-    if (!keyOk(req.headers["x-bhw-proxy-key"], getKey())) return json(res, 401, { error: "Wrong key", code: "bad_key" });
+    const keyGood = isTg ? keyOk(req.headers["x-tg-key"], getTgKey())
+      : isCi ? keyOk(req.headers["x-ci-key"], getCiKey())
+      : keyOk(req.headers["x-bhw-proxy-key"], getKey());
+    if (!keyGood) return json(res, 401, { error: "Wrong key", message: "Wrong key", code: "bad_key" });
 
     const chunks = [];
     let size = 0;
@@ -53,6 +62,15 @@ export function createHandler(run = runAction, getKey = currentKey) {
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); }
     catch { return json(res, 400, { error: "Invalid JSON", code: "bad_request" }); }
 
+    if (isTg) { const out = await tg(body); return json(res, out.status, out.data); }
+    if (isCi) {
+      try { return json(res, 200, await ci(body.sql, body.params || [])); }
+      catch (e) {
+        if (!e.app) console.error(e);
+        const raw = e.pgCode && !/^(ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH)$/.test(e.pgCode) && e.code !== "no_db" && e.code !== "bad_db_url";
+        return json(res, e.status && e.status < 500 ? e.status : raw ? 400 : e.status || 500, { error: raw ? e.original || e.message : e.message || "Query failed", code: raw ? e.pgCode : e.code || null });
+      }
+    }
     try { json(res, 200, { data: await run(body) }); }
     catch (e) {
       if (!e.app) console.error(e);

@@ -1,3 +1,4 @@
+import InlineBlock, { canInline, lastClick } from "./InlineEdit.jsx";
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore, activeAcc } from "../store.js";
 import { BLOCK_LABEL, compileBlock, makeCtx, renderBBCode, escapeHtml, readAndCompressImage, createBlockData } from "../lib/core.js";
@@ -110,9 +111,9 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
   };
 
   return (
-    <div ref={nodeRef} className={"blk" + (selected ? " selected" : "") + (drop ? " drop-" + drop : "")} data-id={b.id} draggable
-      onClick={e => { if (e.target.closest("a")) e.preventDefault(); if (e.target.closest(".blk-tools")) return; e.stopPropagation(); if (!selected) st().select(b.id); }}
-      onDoubleClick={e => { e.preventDefault(); const f = document.querySelector(".right-body [data-primary]"); if (f) { f.focus(); f.select?.(); } }}
+    <div ref={nodeRef} className={"blk" + (selected ? " selected" : "") + (drop ? " drop-" + drop : "")} data-id={b.id} draggable={!(selected && canInline(b))}
+      onClick={e => { if (e.target.closest("a")) e.preventDefault(); if (e.target.closest(".blk-tools")) return; e.stopPropagation(); if (!selected) { lastClick.x = e.clientX; lastClick.y = e.clientY; lastClick.t = Date.now(); st().select(b.id); } }}
+      onDoubleClick={e => { if (selected && canInline(b)) return; e.preventDefault(); const f = document.querySelector(".right-body [data-primary]"); if (f) { f.focus(); f.select?.(); } }}
       onDragStart={e => { if (e.target !== nodeRef.current) return; dnd.data = { kind: "move", id: b.id }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", b.id); nodeRef.current.classList.add("dragging"); }}
       onDragEnd={() => { nodeRef.current?.classList.remove("dragging"); dnd.data = null; setDrop(null); clearDropMarkers(); }}
       onDragOver={e => {
@@ -132,7 +133,9 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
         <button title="Duplicate (Ctrl+D)" onClick={e => { e.stopPropagation(); st().duplicateBlock(b.id); }}>⧉</button>
         <button className="del" title="Delete (Del)" onClick={e => { e.stopPropagation(); st().deleteBlock(b.id); }}>✕</button>
       </div>
-      <div className="blk-content" dangerouslySetInnerHTML={{ __html: html }} />
+      {selected && canInline(b)
+        ? <div className="blk-content blk-editing" onDragStart={e => { e.preventDefault(); e.stopPropagation(); }}><InlineBlock b={b} acc={ctxAcc} /></div>
+        : <div className="blk-content" dangerouslySetInnerHTML={{ __html: html }} />}
       {handle && <div className="img-resize-handle" title="Drag to resize" style={{ display: "block", left: handle.left, top: handle.top }} onMouseDown={startResize} />}
     </div>
   );
@@ -170,6 +173,7 @@ export default function Canvas() {
         <div className="manual-banner visible">
           <span>📝 Manual BBCode edits are active. Exports use your edited BBCode, not the sections below.</span>
           <span style={{ display: "flex", gap: 6 }}>
+            <button className="btn btn-sm btn-accent" onClick={() => { if (confirm("Turn your edited BBCode into editable sections? (Ctrl+Z to undo)")) st().importBBCode(acc.manualBBCode, "replace"); }}>✎ Make it editable</button>
             <button className="btn btn-sm" onClick={() => st().openModal("export")}>Open edited BBCode</button>
             <button className="btn btn-sm" onClick={() => { st().setManual(null); st().toast("Manual edits discarded"); }}>Discard manual edits</button>
           </span>
@@ -196,6 +200,7 @@ export default function Canvas() {
                 <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
                   <button className="btn btn-accent" onClick={() => st().openModal("ai")}>✨ Generate with AI</button>
                   <button className="btn" onClick={() => st().setLeftTab("library")}>📚 Use a saved thread</button>
+                  <button className="btn" onClick={() => st().openModal("import")}>📋 Paste BBCode</button>
                   <button className="btn" onClick={() => st().addBlock("heading")}>＋ Add a heading</button>
                 </div>
               </div>

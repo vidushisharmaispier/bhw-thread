@@ -2,15 +2,16 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Logo } from "./controls.jsx";
 
-const STAGES = ["Writing the thread", "Designing graphics", "Originality check"];
-const stageOf = step => /^Checking/i.test(step) ? 2 : /graphic/i.test(step) ? 1 : 0;
+const BASE = ["Writing the thread", "Designing graphics", "Originality check"];
+const stageOf = step => /^Reading/i.test(step) ? -1 : /^Checking/i.test(step) ? 2 : /graphic/i.test(step) ? 1 : 0;
 
 // Full-screen loader with a blurred background, shown while a thread is being generated.
-export default function GenOverlay({ acc, step }) {
+export default function GenOverlay({ acc, step, reading = false }) {
+  const STAGES = reading ? ["Reading the competitor thread", ...BASE] : BASE;
   const [secs, setSecs] = useState(0);
   useEffect(() => { const t0 = Date.now(); const t = setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 1000); return () => clearInterval(t); }, []);
   useEffect(() => { const prev = document.body.style.overflow; document.body.style.overflow = "hidden"; return () => { document.body.style.overflow = prev; }; }, []);
-  const stage = stageOf(step || "");
+  const stage = stageOf(step || "") + (reading ? 1 : 0);
   const color = acc?.theme?.primary || "var(--ui-accent)";
 
   return createPortal(

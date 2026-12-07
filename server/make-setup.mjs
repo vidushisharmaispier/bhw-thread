@@ -10,5 +10,7 @@ const out = await build({
 const code = out.outputFiles[0].text;
 if (code.includes("BHW_SERVER_EOF")) throw new Error("bundle contains the heredoc marker");
 const tpl = fs.readFileSync("server/setup-droplet.template.sh", "utf8");
-fs.writeFileSync("server/setup-droplet.sh", tpl.replace("__SERVER_CODE__", () => code.trimEnd()), { mode: 0o755 });
+const sql = fs.readFileSync("server/tg_functions.sql", "utf8").trimEnd();
+if (sql.includes("BHW_SQL_EOF")) throw new Error("sql contains the heredoc marker");
+fs.writeFileSync("server/setup-droplet.sh", tpl.replace("__SERVER_CODE__", () => code.trimEnd()).replace("__TG_SQL__", () => sql), { mode: 0o755 });
 console.log(`server/setup-droplet.sh written (${Math.round(code.length / 1024)} KB of server code inside)`);

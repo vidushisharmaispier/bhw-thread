@@ -37,10 +37,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Total time budget per route, kept under the Vercel function limit in vercel.json (Hobby allows up to 300s).
 // Gemini's response time varies a lot (the same request can take 40s or 2+ minutes), so the budget is generous.
-const TIMEOUTS = { generate: 270000, analyze: 180000, quick: 180000, regenerate: 105000, "health-probe": 25000 };
+const TIMEOUTS = { "read-url": 150000, generate: 270000, analyze: 180000, quick: 180000, regenerate: 105000, "health-probe": 25000 };
 // How much the model "thinks" before writing. Writing copy needs little; analysis gets a bit more.
 // Minimal thinking is the biggest speed win. Override for every route with GEMINI_THINKING_LEVEL.
-const THINKING = { generate: "MINIMAL", quick: "MINIMAL", regenerate: "MINIMAL", analyze: "LOW", "health-probe": "MINIMAL" };
+const THINKING = { generate: "MINIMAL", quick: "MINIMAL", regenerate: "MINIMAL", analyze: "LOW", "health-probe": "MINIMAL" , "read-url": "LOW" };
 // Backup FREE Gemini models, tried in order when the main model is overloaded, out of quota, unavailable or too slow.
 // Only for AI_PROVIDER=gemini, and only Gemini models: never a paid provider. Set GEMINI_FALLBACK_MODELS=none to turn off.
 export function fallbackModels(cfg) {
@@ -50,15 +50,16 @@ export function fallbackModels(cfg) {
   return raw.split(",").map(m => m.trim().replace(/^models\//, "")).filter(m => /^gemini-/.test(m) && m !== cfg.model);
 }
 // How long the main model may take before we try the backup (the backup then gets the rest of the budget).
-const FIRST_TRY = { generate: 100000, analyze: 80000, quick: 80000, regenerate: 45000, "health-probe": 12000 };
+const FIRST_TRY = { generate: 100000, analyze: 80000, quick: 80000, regenerate: 45000, "health-probe": 12000 , "read-url": 70000 };
 const SWITCH_ON = new Set(["overloaded", "timeout", "model_unavailable", "quota_exhausted", "rate_limited", "empty", "max_tokens", "stopped"]);
 
-export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8, thinking, route }) {
+export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8, thinking, route, readUrls }) {
   const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || TIMEOUTS[route] || 60000;
   const cfg = aiConfig();
   if (!cfg.known) throw httpError(500, `Unknown AI_PROVIDER "${cfg.provider}". Use gemini, anthropic or openai`, "bad_provider");
   if (!cfg.key) throw httpError(503, `${cfg.keyEnv} is not set. Add it in Vercel → Settings → Environment Variables (type Secret), then redeploy`, "no_key");
   const p = PROVIDERS[cfg.provider];
+  if (readUrls?.length && !p.canReadUrls) throw httpError(422, `${cfg.label} can't open web pages. Use the "Send to BHW Builder" button or paste the thread content.`, "url_unreadable");
   logAIConfig(route);
   const models = [cfg.model, ...fallbackModels(cfg)];
   const deadline = Date.now() + timeoutMs; // one budget shared by all models and retries
@@ -71,7 +72,7 @@ export async function callAI({ system, user, maxTokens = 8000, temperature = 0.8
         const left = deadline - Date.now();
         if ((attempt > 0 || mi > 0) && left < 15000) throw httpError(504, `${cfg.label} (${model}) took too long and was stopped. Google's servers are probably busy right now: please try again in a minute.`, "timeout");
         const budget = isLast || left < 45000 ? left : Math.min(left - 30000, Number(process.env.AI_FIRST_TRY_MS) || FIRST_TRY[route] || 60000);
-        const r = await p.generate({ key: cfg.key, model, system, user, maxTokens, temperature, thinking: thinking ?? THINKING[route], timeoutMs: budget });
+        const r = await p.generate({ key: cfg.key, model, system, user, maxTokens, temperature, thinking: thinking ?? THINKING[route], timeoutMs: budget, readUrls });
         const text = typeof r === "string" ? r : r?.text;
         if (!text) throw httpError(502, `${cfg.label} returned an empty answer`, "empty");
         const out = parseJSON(text);

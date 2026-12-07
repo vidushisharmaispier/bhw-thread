@@ -70,6 +70,8 @@ export function friendlyDbError(e) {
   const out = new Error(e?.message || "Database error");
   out.app = true;
   const code = e?.code || "";
+  out.pgCode = code;                       // the original database error, for callers that show it as is
+  out.original = e?.message || "";
   if (code === "23505") { out.status = 409; out.code = "duplicate"; out.message = "duplicate"; }
   else if (code === "42P01" || code === "3F000") { out.status = 500; out.code = "no_tables"; out.message = `The app's tables weren't found in schema "${dbSchema()}". Run db/digitalocean_setup.sql once`; }
   else if (code === "42703") { out.status = 500; out.code = "bad_column"; out.message = "The database is missing a column. Run db/digitalocean_setup.sql once"; }
@@ -81,6 +83,16 @@ export function friendlyDbError(e) {
     out.message = `Can't reach the database at ${host} (${code || "error"}: ${String(e?.message || "").slice(0, 120)}). Check DATABASE_URL, and that this server is allowed under Network Access (trusted sources) in DigitalOcean`;
   } else { out.status = 500; out.code = "db_error"; }
   return out;
+}
+
+// Run several statements on one connection (e.g. a read-only transaction). Releases the connection afterwards.
+export async function withClient(fn) {
+  let client;
+  try { client = await pool().connect(); }
+  catch (e) { throw friendlyDbError(e); }
+  try { return await fn(client); }
+  catch (e) { throw friendlyDbError(e); }
+  finally { client.release(); }
 }
 
 export async function query(text, params = []) {

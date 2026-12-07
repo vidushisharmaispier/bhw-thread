@@ -73,11 +73,10 @@ export default function ExportModal() {
       footer={<>
         <div style={{ display: "flex", gap: 6 }}>
           <button className="btn btn-sm" onClick={() => { st().setManual(null); setText(compileThread(useStore.getState().data.accounts.find(a => a.id === acc.id)).bbcode); }}>↺ Regenerate from design</button>
-          <button className="btn btn-sm" onClick={() => {
-            if (!confirm("Replace all sections with one Custom BBCode section containing this BBCode? (Ctrl+Z to undo)")) return;
-            const b = createBlockData("custom", { name: "Edited BBCode", bbcode: text });
-            st().doc((a, s) => { a.blocks = [b]; a.manualBBCode = null; s.selectedId = b.id; }); st().closeModal();
-          }}>Make it a section</button>
+          <button className="btn btn-sm btn-accent" title="Turn this BBCode back into editable sections" onClick={() => {
+            if (!confirm("Replace the sections in the editor with this BBCode, split into editable sections? (Ctrl+Z to undo)")) return;
+            if (st().importBBCode(text, "replace")) st().closeModal();
+          }}>✎ Edit in editor</button>
           <button className="btn btn-sm" onClick={() => { const same = text === compileThread(acc).bbcode; st().setManual(same ? null : text); st().toast(same ? "No changes from the design" : "Edits saved. Exports will use your edited BBCode"); }}>Save edits</button>
         </div>
         <div className="r">
@@ -90,7 +89,7 @@ export default function ExportModal() {
       <div className="f-group"><label>Thread title</label>
         <div className="f-inline"><input type="text" className="inp" readOnly value={acc.threadTitle || ""} /><button className="btn btn-sm" onClick={() => copy(acc.threadTitle || "", "Title copied")}>Copy title</button></div>
       </div>
-      <div className="hint">You can edit the BBCode below, then <b>Save edits</b> to keep them as the final export, or <b>Make it a section</b> to bring them back into the editor.</div>
+      <div className="hint">You can edit the BBCode below, then <b>Save edits</b> to keep them as the final export, or <b>Edit in editor</b> to turn this BBCode into editable sections.</div>
       <textarea id="export-textarea" spellCheck={false} value={text} onChange={e => setText(e.target.value)} />
     </Modal>
   );

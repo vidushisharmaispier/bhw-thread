@@ -115,8 +115,8 @@ export default function Research() {
           </div>
         </div>
         <div className="panel-card" style={{ flex: 1.3 }}>
-          <div className="rep-h" style={{ marginTop: 0 }}>BlackHatWorld blocks servers. Use this button</div>
-          <p className="hint" style={{ margin: "4px 0 10px" }}>Drag this to your bookmarks bar once. Then open any competitor thread and click it. The thread is sent here and analyzed.</p>
+          <div className="rep-h" style={{ marginTop: 0 }}>If a thread can't be read automatically</div>
+          <p className="hint" style={{ margin: "4px 0 10px" }}>Analyze first tries to read the thread itself (through Gemini, since BlackHatWorld blocks servers). If that fails, drag this button to your bookmarks bar once, open the thread and click it. The thread is sent here and analyzed.</p>
           <a ref={bmRef} className="bookmarklet" onClick={e => { e.preventDefault(); alert("Drag this button to your bookmarks bar (don't click it here)."); }}>⇪ Send to BHW Builder</a>
         </div>
       </div>

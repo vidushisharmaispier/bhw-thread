@@ -39,13 +39,16 @@ function thinkingFor(model, thinking) {
 }
 
 // Returns the model's text. Errors are normalised by classifyError below.
-export async function generate({ key, model, system, user, maxTokens, temperature, thinking, timeoutMs }) {
+export const canReadUrls = true;
+export async function generate({ key, model, system, user, maxTokens, temperature, thinking, timeoutMs, readUrls }) {
   const t = thinkingFor(model, thinking);
   // Gemini 3+: Google strongly recommends the default temperature (1.0); lower values can make it loop.
   const isGen3 = /^gemini-[3-9]/.test(model);
   const config = { systemInstruction: system, responseMimeType: "application/json", maxOutputTokens: maxTokens + t.extra, ...t.cfg };
   if (!isGen3 && Number.isFinite(temperature)) config.temperature = temperature;
   if (timeoutMs) config.abortSignal = AbortSignal.timeout(timeoutMs);
+  // Let Gemini open web pages itself (Google's URL context tool). JSON mode can't be combined with tools, so the prompt asks for JSON.
+  if (readUrls?.length) { config.tools = [{ urlContext: {} }]; delete config.responseMimeType; }
   const request = { model, contents: [{ role: "user", parts: [{ text: user }] }], config };
   const started = Date.now();
   const first = apiVersionInUse();
@@ -73,6 +76,15 @@ export async function generate({ key, model, system, user, maxTokens, temperatur
   const meta = { model, ms: Date.now() - started, thinking: request.config.thinkingConfig || null, finish: res.candidates?.[0]?.finishReason || null,
     tokens: { input: u.promptTokenCount ?? null, thinking: u.thoughtsTokenCount ?? 0, output: u.candidatesTokenCount ?? null } };
   console.log(`[ai] gemini done model=${model} ms=${meta.ms} thinking=${JSON.stringify(meta.thinking)} finish=${meta.finish} tokens(in/think/out)=${meta.tokens.input}/${meta.tokens.thinking}/${meta.tokens.output}`);
+  if (readUrls?.length) {
+    const urls = res.candidates?.[0]?.urlContextMetadata?.urlMetadata || [];
+    meta.urls = urls.map(u => ({ url: u.retrievedUrl, status: String(u.urlRetrievalStatus || "").replace("URL_RETRIEVAL_STATUS_", "") }));
+    console.log(`[ai] url context: ${JSON.stringify(meta.urls)}`);
+    if (urls.length && !urls.some(u => /SUCCESS/.test(u.urlRetrievalStatus || ""))) {
+      const st = meta.urls[0]?.status || "ERROR";
+      throw Object.assign(new Error(st === "PAYWALL" ? "Google couldn't open that page: it needs a login." : st === "UNSAFE" ? "Google refused to open that page (flagged as unsafe)." : "Google couldn't open that page (the site blocked it)."), { status: 422, code: "url_unreadable" });
+    }
+  }
   const text = res.text;
   if (text) return { text, meta };
   const block = res.promptFeedback?.blockReason;

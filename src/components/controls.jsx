@@ -1,4 +1,5 @@
 import React, { useRef } from "react";
+import RichText from "./RichText.jsx";
 import { readAndCompressImage, imgSrcFor, imgStatus, isHex, fixHex, widthPx } from "../lib/core.js";
 
 export const Field = ({ label, right, children }) => (
@@ -44,7 +45,9 @@ export function TextArea({ value, onChange, rows = 4, mono, fmt, primary, theme,
   const ta = <textarea ref={ref} rows={rows} className={mono ? "mono" : undefined} value={value ?? ""} placeholder={placeholder || ""}
     data-primary={primary ? "1" : undefined} onChange={e => onChange(e.target.value)} />;
   if (!fmt) return ta;
-  return <div style={{ display: "flex", flexDirection: "column", gap: 4 }}><FmtBar taRef={ref} value={value} onChange={onChange} theme={theme} />{ta}</div>;
+  const code = <div style={{ display: "flex", flexDirection: "column", gap: 4 }}><FmtBar taRef={ref} value={value} onChange={onChange} theme={theme} />{ta}</div>;
+  if (mono) return code; // Custom BBCode sections stay as code
+  return <RichText value={value} onChange={onChange} rows={rows} theme={theme} primary={primary}>{code}</RichText>;
 }
 
 export function Select({ value, onChange, options, number, className }) {

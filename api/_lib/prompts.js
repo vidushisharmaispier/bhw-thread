@@ -1,6 +1,7 @@
 // Prompts for competitor analysis and thread generation.
 // Competitor content is used for research only; generated copy must be original and use only the selected account's facts.
 import { AI_SCHEMA } from "../../src/lib/core.js";
+import { DESIGNS } from "../../src/lib/designs.js";
 
 export const ANALYSIS_SYSTEM = `You are a senior marketplace-copy strategist who studies BlackHatWorld (XenForo) sales threads.
 Analyze the competitor thread you are given and return ONLY a JSON object with this shape:
@@ -23,6 +24,19 @@ Analyze the competitor thread you are given and return ONLY a JSON object with t
   "ideasToBeatIt": [string]                // concrete ways an ORIGINAL thread could present better
 }
 Rules: summarize in your own words; never copy sentences. If something isn't in the content, use "" or [] and do not guess.`;
+
+// Same analysis, but Gemini opens the URL itself (BHW blocks normal servers with Cloudflare).
+export const ANALYSIS_URL_SYSTEM = ANALYSIS_SYSTEM.replace("Analyze the competitor thread you are given and return ONLY a JSON object with this shape:",
+  "Open the competitor thread URL you are given with your URL tool and analyze ONLY its FIRST POST (the seller's sales post; ignore replies, signatures and the forum layout). Return ONLY a JSON object (no markdown) with this shape:")
+  .replace("Rules: summarize", `Also include:
+  "postFound": boolean,                    // false if the page was a login wall, a bot check ("Just a moment", "Verify you are human") or not a thread
+  "keyPhrases": [string],                  // up to 25 distinctive phrases (5-12 words) exactly as written in their post, ONLY so we can check our thread doesn't copy them
+  "outline": [string]                      // the post's visual layout top to bottom, e.g. "big centered gradient title", "banner image", "2-column price table", "spoiler FAQ"
+Rules: summarize`);
+
+export function analysisUrlUser(url) {
+  return `Competitor thread URL: ${url}\nRead it with the URL tool, then return the JSON.`;
+}
 
 export function analysisUser({ url, title, text, html, metrics }) {
   return `Competitor thread URL: ${url || "(not given)"}
@@ -62,17 +76,19 @@ Hard rules:
 2. Never invent prices, results, statistics, guarantees, refund terms, testimonials, reviews or client names. If pricing is "starts from", say so.
 3. Competitor analyses are research only. Do NOT reuse their wording, headings, slogans, brand names or images, and don't mirror their exact section order. Use their weaknesses and the "ideasToBeatIt" to make a clearly better, more readable thread.
 4. Natural, confident, professional English. Strong but honest headlines. Short scannable paragraphs. A few relevant emojis are fine; don't overdo it.
-5. Premium, graphic-led layout: the graphics carry the visual story, so text sections stay short, clean and professional.
-   Order: banner graphic first (no big text heading above it), a 2-4 sentence introduction, features graphic + a compact features list,
-   service details (service blocks), packages graphic + pricing table only if real prices exist, process graphic, FAQ (section + faq graphic),
-   proof graphic if available, then the CTA graphic and a CTA button block with the real contact. Use dividers sparingly. 10-18 blocks.
-   Headings: short (2-6 words), benefit-led, no clickbait, no ALL CAPS sentences. Max one emoji per section, only where natural.
+5. Layout: follow "layout_recipe.order" in the input exactly; it is this thread's design (each thread gets a different one).
+   Premium and professional: the graphics carry the visual story, so text sections stay short, clean and scannable.
+   Use dividers sparingly. 10-18 blocks. Headings: short (2-6 words), benefit-led, no clickbait, no ALL CAPS sentences.
+   Max one emoji per section, only where natural. The CTA button block always uses the account's real contact.
+   When competitor analyses are given: beat them. Fix every weakness they list, answer the buyer questions they leave open,
+   and make the structure clearer than theirs, while keeping to the recipe and never copying their wording or section order.
 6. threadTitle: max 140 characters, keyword-rich like strong BHW titles, original.
-7. Vary your writing style and layout choices; don't fall back to the same template every time.
+7. Vary your writing: fresh headline angles and wording every time (use variation_seed), never a stock template.
 8. "notes": one or two sentences on what you improved compared with the competitors.`;
 }
 
-export function generationUser({ account, services, analyses, instructions, style, variant, graphicKinds, graphicStyle, hasSamples }) {
+export function generationUser({ account, services, analyses, instructions, style, variant, graphicKinds, graphicStyle, hasSamples, design }) {
+  const recipe = DESIGNS[design] || DESIGNS.poster;
   return JSON.stringify({
     selected_account: {
       name: account.name, contact: account.contact || "", website: account.website || "", tone_notes: account.notes || "",
@@ -82,8 +98,10 @@ export function generationUser({ account, services, analyses, instructions, styl
     competitor_analyses: (analyses || []).map(a => ({
       mainService: a.mainService, features: a.features, pricing: a.pricing, usps: a.usps, structure: a.structure,
       bbcodePatterns: a.bbcodePatterns, imagePlacement: a.imagePlacement, banner: a.banner, ctaPlacement: a.ctaPlacement,
-      promotionalTechniques: a.promotionalTechniques, weaknesses: a.weaknesses, ideasToBeatIt: a.ideasToBeatIt
+      promotionalTechniques: a.promotionalTechniques, strengths: a.strengths, weaknesses: a.weaknesses, ideasToBeatIt: a.ideasToBeatIt,
+      layout_outline: a.outline || []
     })),
+    layout_recipe: { name: recipe.label, order: recipe.order },
     seller_instructions: instructions || "",
     writing_style: style || "auto",
     requested_graphics: graphicKinds || ["banner", "features", "packages", "process", "faq", "cta"],

@@ -7,6 +7,7 @@ import {
 } from "./lib/core.js";
 import { kvGet, kvSet } from "./lib/storage.js";
 import { parseCompetitorUrl } from "./lib/research.js";
+import { bbcodeToBlocks } from "./lib/bbimport.js";
 import { apiFetchThread, apiAnalyze, apiHealth } from "./lib/api.js";
 import { dbReady, storageReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
 
@@ -155,7 +156,19 @@ export const useStore = create(immer((set, get) => ({
       let raw = c.raw_content;
       if (!raw || (!raw.text && !raw.html)) {
         const f = await apiFetchThread(c.url);
-        if (f.needsCapture) { await upd({ status: "needs_capture", error: f.reason }); return { needsCapture: true, reason: f.reason }; }
+        if (f.needsCapture) {
+          // BHW blocks servers (Cloudflare): let Gemini open the thread itself and analyze it in one step
+          try {
+            const r = await apiAnalyze({ url: c.url });
+            await upd({ status: "analyzed", analysis: r.analysis, raw_content: r.raw, title: c.title || r.title || r.analysis?.title || null, error: null });
+            return { ok: true, via: "url" };
+          } catch (e) {
+            if (e.code !== "url_unreadable") throw e;
+            const reason = `${f.reason}. ${e.message}`;
+            await upd({ status: "needs_capture", error: reason });
+            return { needsCapture: true, reason };
+          }
+        }
         raw = f;
         await upd({ raw_content: raw, title: raw.title || c.title });
       }
@@ -166,6 +179,19 @@ export const useStore = create(immer((set, get) => ({
       try { await upd({ status: "failed", error: e.message }); } catch {}
       throw e;
     }
+  },
+  // Generator: paste one competitor URL -> reuse an earlier analysis of the same thread, or add + analyze it now
+  analyzeUrl: async url => {
+    const p = parseCompetitorUrl(url);
+    if (!p.ok) throw new Error(p.error || "That isn't a thread link");
+    let c = get().competitors.find(x => x.url_normalized === p.normalized);
+    if (!c) { const r = await get().addCompetitorUrls(p.url); c = r.added[0] || get().competitors.find(x => x.url_normalized === p.normalized); }
+    if (!c) throw new Error("Couldn't add that URL");
+    if (c.status === "analyzed" && c.analysis) return { competitor: c, reused: true };
+    const r = await get().analyzeCompetitor(c.id);
+    c = get().competitors.find(x => x.id === c.id);
+    if (r?.needsCapture) { const e = new Error(r.reason); e.code = "needs_capture"; e.competitorId = c.id; throw e; }
+    return { competitor: c, reused: false };
   },
   // content captured from the browser button or pasted by hand
   saveCapture: async payload => {
@@ -265,6 +291,27 @@ export const useStore = create(immer((set, get) => ({
     });
     return b.id;
   },
+  // Pasted BBCode -> editable sections. mode: "insert" (after the selected section), "replace" (whole thread), or { replaceId }
+  importBBCode: (text, mode = "insert") => {
+    const blocks = bbcodeToBlocks(text);
+    if (!blocks.length) { get().toast("Nothing to import: that BBCode is empty", { err: true }); return 0; }
+    get().flushHistory();
+    get().doc((acc, s) => {
+      if (mode === "replace") { acc.blocks = blocks; acc.manualBBCode = null; }
+      else if (mode && mode.replaceId) {
+        const i = acc.blocks.findIndex(b => b.id === mode.replaceId);
+        acc.blocks.splice(i < 0 ? acc.blocks.length : i, i < 0 ? 0 : 1, ...blocks);
+      } else {
+        const sel = acc.blocks.findIndex(x => x.id === s.selectedId);
+        acc.blocks.splice(sel >= 0 ? sel + 1 : acc.blocks.length, 0, ...blocks);
+      }
+      s.selectedId = blocks[0].id;
+      s.view = "builder";
+    });
+    const raw = blocks.filter(b => b.type === "custom").length;
+    get().toast(`Added ${blocks.length} editable section${blocks.length === 1 ? "" : "s"}${raw ? ` (${raw} kept as raw BBCode)` : ""}. Ctrl+Z to undo`);
+    return blocks.length;
+  },
   insertBlocks: (blocks, index) => {
     const fresh = blocks.map(x => normalizeBlock({ ...clone(x), id: uid() })).filter(Boolean);
     if (!fresh.length) return;
@@ -316,7 +363,7 @@ export const useStore = create(immer((set, get) => ({
       acc.genContext = ctx;
       s.selectedId = null;
       s.view = "builder";
-      s.lastGen = { notes: res.notes || "", overlaps: res.overlaps || [], at: Date.now() };
+      s.lastGen = { notes: res.notes || "", overlaps: res.overlaps || [], design: res.design || null, at: Date.now() };
     });
   },
   applyGenerated: (out, mode, form) => {

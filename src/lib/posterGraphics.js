@@ -12,7 +12,27 @@ const lighten = (h, t) => lerpHex(h, "#FFFFFF", t);
 function rng(seed) { let s = (Math.abs(seed) * 9301 + 49297) % 233280 || 7; return () => (s = (s * 9301 + 49297) % 233280) / 233280; }
 
 // pick a background that is strong but lets white/yellow text read well
-export function posterPalette(theme) {
+// look: "brand" (default) | "dark" | "swap" (other brand colour as background) | "ink" (charcoal with brand highlights)
+export function posterPalette(theme, look = "brand") {
+  if (look === "dark" || look === "ink" || look === "swap") {
+    const brand = [theme.primary, theme.secondary, theme.accent].filter(Boolean);
+    const brightest = brand.slice().sort((a, b) => luminance(b) - luminance(a))[0] || "#FFD23F";
+    if (look === "swap") {
+      const base = posterPalette(theme, "brand");
+      const alt = brand.find(c => c !== base.bg && luminance(c) >= 0.15 && luminance(c) <= 0.75) || (() => { const sec = theme.secondary || ""; return sec && luminance(sec) > 0.1 && luminance(sec) < 0.9 ? darken(sec, 0.45) : darken(base.bg, 0.45); })();
+      if (alt) {
+        let hl = brand.filter(c => c !== alt).sort((a, b) => luminance(b) - luminance(a))[0];
+        if (!hl || Math.abs(luminance(hl) - luminance(alt)) < 0.25 || luminance(hl) < 0.55) hl = "#FFFFFF";
+        return { bg: alt, hl, ink: darken(alt, 0.72), second: base.bg, paper: "#FFFDF7" };
+      }
+    }
+    const bg = look === "ink" ? "#16181E" : darken(theme.primary || "#333333", 0.72);
+    let hl = brightest;
+    let guard = 0; while (luminance(hl) < 0.55 && guard++ < 6) hl = lighten(hl, 0.25);
+    if (Math.abs(luminance(hl) - luminance(bg)) < 0.35) hl = "#FFD23F";
+    const second = brand.find(c => c !== brightest && luminance(c) > 0.3) || lighten(bg, 0.35);
+    return { bg, hl, ink: "#0B0C10", second, paper: look === "ink" ? "#F7F7F2" : "#FFFDF7" };
+  }
   const cands = [theme.primary, theme.secondary, theme.accent].map(c => ({ c, l: luminance(c) }));
   let bg = cands.find(x => x.l >= 0.22 && x.l <= 0.62)?.c || darken(theme.primary, 0.25);
   if (luminance(bg) > 0.62) bg = darken(bg, 0.3);
@@ -351,8 +371,8 @@ export function posterHeight(kind, spec) {
   return 520;
 }
 
-export function renderPoster(ctx, W, H, kind, spec, acc, variant, imgs) {
-  const P = posterPalette(acc.theme);
+export function renderPoster(ctx, W, H, kind, spec, acc, variant, imgs, look = "brand") {
+  const P = posterPalette(acc.theme, look);
   const r = rng(variant + 11);
   posterBackground(ctx, W, H, P, r);
   (POSTER_TEMPLATES[kind] || POSTER_TEMPLATES.banner)(ctx, W, H, spec, acc, P, r, variant, imgs);

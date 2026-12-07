@@ -7,6 +7,7 @@ function Palette() {
   const addBlock = useStore(s => s.addBlock);
   return (
     <>
+      <button className="btn btn-sm" style={{ width: "100%", margin: "2px 0 10px" }} onClick={() => useStore.getState().openModal("import")} title="Turn BBCode into editable sections">📋 Paste BBCode</button>
       {PALETTE_GROUPS.map(([title, types]) => (
         <div className="pal-group" key={title}>
           <div className="pal-title">{title}</div>

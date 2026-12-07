@@ -345,8 +345,11 @@ export async function renderGraphic(spec, acc, variant = 0, opts = {}) {
     const mascots = acc.mascots || [];
     const mascot = mascots.length ? await loadImage(mascots[Math.abs(variant) % mascots.length]) : null;
     const samples = (await Promise.all((opts.samples || spec.samples || []).slice(0, 3).map(loadImage))).filter(Boolean);
-    renderPoster(ctx, W, H, kind, spec, acc, variant, { logo, mascot, samples });
+    renderPoster(ctx, W, H, kind, spec, acc, variant, { logo, mascot, samples }, opts.look || "brand");
   } else {
+    // premium style: the design's look shifts which brand colours lead
+    const th = acc.theme || {};
+    if (opts.look === "swap" || opts.look === "ink") acc = { ...acc, theme: opts.look === "swap" ? { ...th, primary: th.secondary, secondary: th.primary } : { ...th, primary: th.accent || th.primary, accent: th.primary } };
     const r = rng(variant + 7);
     background(ctx, W, H, acc.theme, r, variant);
     const k = TEMPLATES[kind] ? kind : (kind === "faq" ? "faqPremium" : "banner");

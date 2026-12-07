@@ -1,3 +1,4 @@
+import { DESIGNS } from "../lib/designs.js";
 import React, { useState } from "react";
 import { useStore, activeAcc } from "../store.js";
 import { normalizeBlock, BLOCK_LABEL, blockSummary } from "../lib/core.js";
@@ -75,12 +76,14 @@ export function GraphicTools({ b }) {
   const [kind, setKind] = useState(b.gen?.kind || "banner");
   const [gStyle, setGStyle] = useState(b.gen?.style || acc.style?.graphics || "poster");
   const [samples, setSamples] = useState([]);
-  const redraw = async (variant, s = spec, styleOverride) => {
+  const [look, setLook] = useState(b.gen?.look || "brand");
+  const redraw = async (variant, s = spec, styleOverride, lookOverride) => {
     setBusy("Drawing…");
     const useStyle = styleOverride || gStyle;
+    const useLook = lookOverride || look;
     try {
-      const img = await makeGraphic({ ...s, kind }, acc, variant, { style: useStyle, samples });
-      st().updateBlock(b.id, d => { d.localData = img.localData; d.url = img.url; d.useAttach = false; d.attachId = ""; d.gen = { kind, spec: { ...s, kind }, variant, style: useStyle }; }, false);
+      const img = await makeGraphic({ ...s, kind }, acc, variant, { style: useStyle, samples, look: useLook });
+      st().updateBlock(b.id, d => { d.localData = img.localData; d.url = img.url; d.useAttach = false; d.attachId = ""; d.gen = { kind, spec: { ...s, kind }, variant, style: useStyle, look: useLook }; }, false);
     } catch (e) { st().toast("Couldn't draw the graphic: " + e.message, { err: true }); }
     finally { setBusy(""); }
   };
@@ -101,6 +104,9 @@ export function GraphicTools({ b }) {
         </select>
         <select className="inp" style={{ width: "auto" }} value={gStyle} onChange={e => { setGStyle(e.target.value); redraw(b.gen?.variant || 0, spec, e.target.value); }}>
           {Object.entries(GRAPHIC_STYLES).map(([k, v]) => <option key={k} value={k}>{v.split(" (")[0]}</option>)}
+        </select>
+        <select className="inp" style={{ width: "auto" }} title="Colours" value={look} onChange={e => { setLook(e.target.value); redraw(b.gen?.variant || 0, spec, null, e.target.value); }}>
+          {[["brand", "Brand colours"], ["dark", "Dark"], ["swap", "Swapped colours"], ["ink", "Charcoal"]].map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         {busy && <span className="hint">{busy}</span>}
       </div>
@@ -141,6 +147,7 @@ export function GenReport() {
         ? <><b>Originality check:</b> {lastGen.overlaps.length} phrase(s) match a competitor thread. Rewrite them before posting: {lastGen.overlaps.slice(0, 5).map((p, i) => <i key={i}>“{p}”{i < Math.min(4, lastGen.overlaps.length - 1) ? ", " : ""}</i>)}</>
         : <><b>Originality check passed:</b> no phrases copied from the competitor threads.</>}
       {lastGen.notes && <div style={{ marginTop: 4 }}><b>What the AI improved:</b> {lastGen.notes}</div>}
+      {lastGen.design && DESIGNS[lastGen.design] && <div style={{ marginTop: 4 }}><b>Design:</b> {DESIGNS[lastGen.design].label}. Generate again for a different one.</div>}
     </div>
   );
 }

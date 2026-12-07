@@ -4,6 +4,7 @@ import { renderGraphic, defaultSpec, GRAPHIC_KINDS } from "./graphics.js";
 import { apiGenerate } from "./api.js";
 import { dbReady, storageReady, dbUploadImage, dbInsertImage } from "./supabase.js";
 import { blockPlainText, copyOverlaps } from "./research.js";
+import { DESIGNS, applyDesign } from "./designs.js";
 
 const slug = s => String(s || "account").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "account";
 
@@ -21,8 +22,8 @@ export async function makeGraphic(spec, acc, variant = 0, opts = {}) {
   }
 }
 
-export function graphicBlock(kind, spec, img, variant, style) {
-  return normalizeBlock({ ...createBlockData("image"), ...img, width: "full", align: "CENTER", frame: false, caption: "", gen: { kind, spec, variant, style } });
+export function graphicBlock(kind, spec, img, variant, style, look) {
+  return normalizeBlock({ ...createBlockData("image"), ...img, width: "full", align: "CENTER", frame: false, caption: "", gen: { kind, spec, variant, style, ...(look ? { look } : {}) } });
 }
 
 // Clean up the AI's section list so it always fits the editor
@@ -39,7 +40,8 @@ function sanitizeBlocks(raw) {
   }).filter(Boolean);
 }
 
-export async function generateThread({ acc, services, competitors, instructions, style, graphicKinds, graphicStyle, samples = [], variant = 0, onStep = () => {} }) {
+export async function generateThread({ acc, services, competitors, instructions, style, graphicKinds, graphicStyle, samples = [], variant = 0, design = "poster", onStep = () => {} }) {
+  const look = DESIGNS[design]?.visual?.look || "brand";
   const gStyle = graphicStyle || acc.style?.graphics || "poster";
   // proof poster only makes sense with your own sample screenshots
   graphicKinds = graphicKinds.filter(k => k !== "proof" || samples.length);
@@ -49,7 +51,7 @@ export async function generateThread({ acc, services, competitors, instructions,
     account: { name: acc.name, contact: acc.contact, website: acc.website, notes: acc.notes, theme: acc.theme },
     services: services.map(({ id, ...s }) => s),
     analyses, instructions, style, variant, graphicStyle: gStyle,
-    graphicKinds, hasSamples: samples.length > 0
+    graphicKinds, hasSamples: samples.length > 0, design
   });
 
   const wanted = new Set(graphicKinds);
@@ -67,7 +69,7 @@ export async function generateThread({ acc, services, competitors, instructions,
       continue;
     }
     if (raw.type === "image" || raw.type === "gallery") continue; // no competitor/external images
-    const b = normalizeBlock(raw);
+    const b = normalizeBlock(applyDesign([raw], design)[0]);
     if (b) blocks.push(b);
   }
   // graphics you asked for that the AI didn't place go next to the section they illustrate
@@ -105,9 +107,9 @@ export async function generateThread({ acc, services, competitors, instructions,
     spec.kind = kind;
     const v = variant + i;
     if (kind === "proof") spec.samples = samples;
-    const img = await makeGraphic(spec, acc, v, { style: gStyle, samples });
+    const img = await makeGraphic(spec, acc, v, { style: gStyle, samples, look });
     if (kind === "proof") delete spec.samples; // screenshots aren't stored inside the section
-    blocks[i] = graphicBlock(kind, spec, img, v, gStyle);
+    blocks[i] = graphicBlock(kind, spec, img, v, gStyle, look);
   }
 
   onStep("Checking the text is original…");
@@ -115,5 +117,5 @@ export async function generateThread({ acc, services, competitors, instructions,
   const sources = competitors.map(c => [c.raw_content?.text, c.raw_content?.html, c.title].filter(Boolean).join(" "));
   const overlaps = sources.length ? copyOverlaps(genText, sources) : [];
 
-  return { threadTitle: out.threadTitle, blocks: blocks.map(b => ({ ...b, id: b.id || uid() })), notes: out.notes, overlaps };
+  return { threadTitle: out.threadTitle, blocks: blocks.map(b => ({ ...b, id: b.id || uid() })), notes: out.notes, overlaps, design };
 }

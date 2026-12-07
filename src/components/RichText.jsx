@@ -1,0 +1,127 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useStore } from "../store.js";
+import { bbToHtml, htmlToBB, canEditVisually } from "../lib/richtext.js";
+import { looksLikeBBCode } from "../lib/bbimport.js";
+
+const SIZES = [["", "Size"], ["2", "Tiny"], ["3", "Small"], ["4", "Normal"], ["5", "Large"], ["6", "X-large"], ["7", "Huge"]];
+const PRESETS = ["#FFFFFF", "#EF4444", "#22C55E", "#F59E0B", "#38BDF8", "#A855F7"];
+
+// Visual text editor: each line is plain formatted text you can click and type in.
+// Saves as XenForo BBCode. "BBCode" switch shows the code; text with images/tables/spoilers opens there.
+export default function RichText({ value, onChange, rows = 5, theme, primary, children, inline = false, editorStyle, autoFocus = false }) {
+  const dark = useStore(s => s.data.previewTheme) !== "light";
+  const visualOk = canEditVisually(value);
+  const [mode, setMode] = useState(visualOk ? "visual" : "code");
+  const ed = useRef(null);
+  const lastOut = useRef(null);     // what we last sent up (so our own edits don't reset the caret)
+  const savedRange = useRef(null);
+
+  // load text into the editor when it changes from outside (another section selected, undo, AI rewrite…)
+  useEffect(() => {
+    if (mode !== "visual" || !ed.current) return;
+    if (value === lastOut.current) return;
+    ed.current.innerHTML = bbToHtml(value || "");
+    lastOut.current = value;
+  }, [value, mode]);
+  useEffect(() => { if (!canEditVisually(value) && mode === "visual") setMode("code"); }, [value]); // eslint-disable-line
+  // another section selected: start in the right mode for its text
+  const selectedId = useStore(s => s.selectedId);
+  useEffect(() => { lastOut.current = null; setMode(canEditVisually(value) ? "visual" : "code"); }, [selectedId]); // eslint-disable-line
+
+  const emit = () => {
+    if (!ed.current) return;
+    if (!ed.current.firstChild) ed.current.innerHTML = "<div><br></div>";
+    const bb = htmlToBB(ed.current);
+    lastOut.current = bb;
+    if (bb !== value) onChange(bb);
+  };
+
+  // a toolbar click with no text selected applies to the whole line the cursor is on
+  const lineSelect = () => {
+    const sel = window.getSelection();
+    if (!sel.rangeCount || !ed.current.contains(sel.anchorNode)) {
+      if (savedRange.current) { sel.removeAllRanges(); sel.addRange(savedRange.current); } else return;
+    }
+    if (!sel.isCollapsed) return;
+    let n = sel.anchorNode;
+    while (n && n.parentNode !== ed.current) n = n.parentNode;
+    if (!n) return;
+    const r = document.createRange();
+    r.selectNodeContents(n);
+    sel.removeAllRanges(); sel.addRange(r);
+  };
+  const cmd = (name, arg) => {
+    ed.current.focus();
+    lineSelect();
+    document.execCommand("styleWithCSS", false, false);
+    document.execCommand(name, false, arg);
+    emit();
+  };
+  const align = how => {
+    ed.current.focus();
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    for (const line of [...ed.current.children]) {
+      if (r.intersectsNode(line)) line.style.textAlign = how === "left" ? "" : how;
+    }
+    emit();
+  };
+  const keep = e => e.preventDefault(); // toolbar buttons don't steal the cursor
+  const remember = () => { const s = window.getSelection(); if (s.rangeCount && ed.current?.contains(s.anchorNode)) savedRange.current = s.getRangeAt(0).cloneRange(); };
+
+  const onPaste = e => {
+    e.preventDefault();
+    const text = e.clipboardData.getData("text/plain") || "";
+    if (looksLikeBBCode(text) && canEditVisually(text)) document.execCommand("insertHTML", false, bbToHtml(text));
+    else document.execCommand("insertText", false, text);
+    emit();
+  };
+
+  useEffect(() => {
+    if (!autoFocus || !ed.current) return;
+    ed.current.focus();
+    const r = document.createRange(); r.selectNodeContents(ed.current); r.collapse(false);
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, []); // eslint-disable-line
+
+  const colors = [...(theme ? [theme.primary, theme.secondary, theme.accent] : []), ...PRESETS].filter((c, i, a) => c && a.indexOf(c) === i);
+
+  return (
+    <div className={"rt" + (inline ? " rt-inline" : "")} onClick={inline ? e => e.stopPropagation() : undefined}>
+      <div className="rt-bar">
+        {mode === "visual" ? <>
+          <button type="button" title="Bold (Ctrl+B)" onMouseDown={keep} onClick={() => cmd("bold")}><b>B</b></button>
+          <button type="button" title="Italic (Ctrl+I)" onMouseDown={keep} onClick={() => cmd("italic")}><i>I</i></button>
+          <button type="button" title="Underline (Ctrl+U)" onMouseDown={keep} onClick={() => cmd("underline")}><u>U</u></button>
+          <span className="rt-sep" />
+          {colors.map(c => <button key={c} type="button" className="rt-swatch" title={`Colour ${c}`} style={{ background: c }} onMouseDown={keep} onClick={() => cmd("foreColor", c)} />)}
+          <label className="rt-custom" title="Any colour" onMouseDown={remember}>🎨<input type="color" onChange={e => cmd("foreColor", e.target.value.toUpperCase())} /></label>
+          <span className="rt-sep" />
+          <select title="Text size" value="" onMouseDown={remember} onChange={e => { if (e.target.value) cmd("fontSize", e.target.value); }}>
+            {SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          <span className="rt-sep" />
+          <button type="button" title="Align left" onMouseDown={keep} onClick={() => align("left")}>⯇</button>
+          <button type="button" title="Center" onMouseDown={keep} onClick={() => align("center")}>≡</button>
+          <button type="button" title="Align right" onMouseDown={keep} onClick={() => align("right")}>⯈</button>
+          <span className="rt-sep" />
+          <button type="button" title="Link" onMouseDown={keep} onClick={() => { remember(); const u = prompt("Link URL (leave empty to remove the link)", "https://"); if (u === null) return; if (savedRange.current) { const s = window.getSelection(); s.removeAllRanges(); s.addRange(savedRange.current); } cmd(u.trim() && u.trim() !== "https://" ? "createLink" : "unlink", u.trim()); }}>🔗</button>
+          <button type="button" title="Clear formatting" onMouseDown={keep} onClick={() => { cmd("removeFormat"); cmd("unlink"); }}>⌫</button>
+        </> : <span className="hint">BBCode</span>}
+        {!inline && <><span style={{ flex: 1 }} />
+        <div className="seg rt-mode">
+          <button type="button" className={mode === "visual" ? "on" : ""} disabled={!visualOk} title={visualOk ? "Edit as formatted text" : "This text has images, tables or spoilers: edit it as BBCode"}
+            onClick={() => { lastOut.current = null; setMode("visual"); }}>Text</button>
+          <button type="button" className={mode === "code" ? "on" : ""} onClick={() => setMode("code")}>BBCode</button>
+        </div></>}
+      </div>
+      {mode === "visual"
+        ? <div ref={ed} className={inline ? "rt-editor-inline" : "rt-editor" + (dark ? " dark" : "")} contentEditable suppressContentEditableWarning spellCheck
+            data-primary={primary ? "1" : undefined} style={inline ? editorStyle : { minHeight: Math.max(3, rows) * 22 }}
+            onInput={emit} onBlur={() => { remember(); emit(); }} onKeyUp={remember} onMouseUp={remember} onPaste={onPaste} />
+        : children}
+      {mode === "visual" && !inline && <div className="hint">Click any line to edit it. Select words, or just put the cursor on a line, then pick a style.</div>}
+    </div>
+  );
+}

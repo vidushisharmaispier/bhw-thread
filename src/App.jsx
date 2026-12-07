@@ -18,6 +18,8 @@ import ExportModal from "./components/modals/ExportModal.jsx";
 import PreviewModal from "./components/modals/PreviewModal.jsx";
 import SaveModal from "./components/modals/SaveModal.jsx";
 import SheetModal from "./components/modals/SheetModal.jsx";
+import ImportModal from "./components/modals/ImportModal.jsx";
+import { looksLikeBBCode } from "./lib/bbimport.js";
 
 // Active account's colors drive the whole UI
 function useAccountTheme() {
@@ -66,7 +68,19 @@ function useShortcuts() {
       }
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    // Ctrl+V of BBCode on the editor -> editable sections
+    const onPaste = e => {
+      const st = useStore.getState();
+      const tag = (e.target.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable) return;
+      if (st.modal || st.view !== "builder") return;
+      const text = e.clipboardData?.getData("text/plain") || "";
+      if (!looksLikeBBCode(text)) return;
+      e.preventDefault();
+      st.importBBCode(text);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("paste", onPaste); };
   }, []);
 }
 
@@ -130,6 +144,7 @@ export default function App() {
       {modal === "preview" && <PreviewModal />}
       {modal === "save" && <SaveModal />}
       {modal === "sheet" && <SheetModal />}
+      {modal === "import" && <ImportModal />}
       <Toasts />
     </>
   );
