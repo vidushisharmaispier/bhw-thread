@@ -641,6 +641,36 @@
 .lib-tile:hover { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent-soft); }
 .lib-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .lib-tile.broken img { display: none; }
-.lib-tile.broken::after { content: "image unavailable"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; color: #9ca3af; }
+.lib-tile.broken::after { content: "image unavailable"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; color: #9ca3af; pointer-events: none; }
 .lib-meta { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: center; padding: 2px 5px; font-size: 10px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.65)); text-transform: capitalize; }
 .lib-meta button { border: none; background: rgba(255,255,255,.2); color: #fff; border-radius: 3px; font-size: 10px; cursor: pointer; padding: 0 4px; }
+.lib-acts { display: flex; gap: 3px; }
+.lib-meta { z-index: 1; }
+.lib-meta button.lib-del:hover { background: #dc2626; }
+.saved-item.sortable { cursor: grab; position: relative; }
+.saved-item.dragging { opacity: .45; }
+.saved-item.ord-before::before, .saved-item.ord-after::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--ui-accent); pointer-events: none; }
+.saved-item.ord-before::before { top: -6px; }
+.saved-item.ord-after::after { bottom: -6px; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0 2px; font-size: 11.5px; color: var(--ui-muted); }
+.pager em { font-style: normal; opacity: .8; }
+.pager .btn[disabled] { opacity: .4; cursor: default; }
+
+/* Saved page: table pagination */
+.table-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.table-pager .pg-nums { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.table-pager .pg-nums .btn.on { background: var(--ui-accent); border-color: var(--ui-accent); color: var(--ui-accent-ink, #fff); }
+.table-pager .pg-nums .btn[disabled] { opacity: .4; cursor: default; }
+.table-pager .pg-gap { padding: 0 3px; color: var(--ui-muted); }
+.table-pager .pg-size { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.table-pager .pg-size .inp { width: auto; padding: 3px 6px; }
+
+/* Top bar: signed-in user + Sign out */
+.signout-btn { display: inline-flex; align-items: center; gap: 6px; }
+.signout-btn .su-avatar { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; background: var(--ui-accent); color: var(--ui-accent-ink, #fff); }
+
+/* Accounts page: add / remove */
+.page-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.add-acc { background: #fff; margin-bottom: 16px; max-width: 720px; border: 1.5px solid var(--ui-accent); }
+.acc-remove { color: #b91c1c; }
+.acc-remove:hover { background: #fef2f2; color: #991b1b; }

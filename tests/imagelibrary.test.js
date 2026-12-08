@@ -27,3 +27,17 @@ describe("image library", () => {
     expect(filterLibrary(all, { scope: "all", q: "telegram" }).length).toBe(3);
   });
 });
+
+describe("removing images from the library", () => {
+  it("hides removed URLs from every source", async () => {
+    const { collectLibrary } = await import("../src/lib/imageLibrary.js");
+    const url = "https://x.supabase.co/storage/v1/object/public/bhw-images/a.png";
+    const dbRows = [
+      { id: 1, kind: "banner", url, account_slot: 1, created_at: "2026-12-01" },
+      { id: 2, kind: "hidden", url: url + "?v=2", created_at: "2026-12-02" }
+    ];
+    const library = [{ title: "T", accountSlot: 1, updatedAt: "2026-12-01", blocks: [{ type: "image", url }, { type: "image", url: "https://i.imgur.com/keep.png" }] }];
+    const items = collectLibrary({ dbRows, library });
+    expect(items.map(i => i.url)).toEqual(["https://i.imgur.com/keep.png"]);
+  });
+});

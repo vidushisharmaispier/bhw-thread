@@ -18,16 +18,23 @@ function threadImages(blocks) {
   return out;
 }
 
+// URLs removed from the library ('hidden' rows in bhw_images)
+export function hiddenKeys(dbRows = []) {
+  return new Set(dbRows.filter(r => r.kind === "hidden" && r.url).map(r => key(r.url)));
+}
+
 export function collectLibrary({ dbRows = [], library = [], acc = null } = {}) {
   const map = new Map();
+  const hidden = hiddenKeys(dbRows);
   const add = (item, from) => {
     const k = key(item.url);
+    if (hidden.has(k)) return;
     const have = map.get(k);
     if (have) { if (from && !have.from.includes(from)) have.from.push(from); return; }
     map.set(k, { ...item, from: from ? [from] : [] });
   };
   for (const r of dbRows) {
-    if (!isHosted(r.url)) continue;
+    if (!isHosted(r.url) || r.kind === "hidden") continue;
     add({ url: r.url.trim(), kind: r.kind === "upload" ? "upload" : "graphic", graphic: r.kind && r.kind !== "upload" ? r.kind : "", accountSlot: r.account_slot ?? null, createdAt: r.created_at || "", id: r.id || null });
   }
   for (const e of [...library].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))) {

@@ -53,6 +53,38 @@ Browser → Vercel /api/db ──HTTPS + secret key──▶ droplet :8787 (bhw-
 * After changing `api/_lib/db*.js` or `server/db-server.mjs`, run `npm run build:droplet` and re-run the script on the droplet.
 * On the droplet: `systemctl status bhw-db`, logs `journalctl -u bhw-db -f`, settings `/opt/bhw-db/.env`.
 
+## Sign-in: username + password (Vercel)
+
+`middleware.js` shows a sign-in page before the app (and refuses `/api` calls) on the Vercel site.
+Set these in Vercel → Settings → Environment Variables, then redeploy:
+
+```
+AUTH_USERNAME=yourname
+AUTH_PASSWORD=a-long-password
+AUTH_SECRET=<long random text>   <- signs the sign-in cookie; e.g. run: node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"
+# AUTH_DAYS=30                   <- how long a sign-in lasts
+```
+
+* Empty / not set = sign-in off. `npm run dev` on your PC isn't affected.
+* Sign out: open `/__auth/logout`. Changing the password or `AUTH_SECRET` signs everyone out.
+* Failed attempts are logged in Vercel → Logs as `[sign-in] failed attempt from <ip>`.
+
+## Only allow your proxy (Vercel) — not used yet
+
+`middleware.js` runs before every page, file and `/api` request on Vercel. Set this in Vercel →
+Settings → Environment Variables (then redeploy):
+
+```
+ALLOWED_IPS=203.0.113.7            <- your proxy's outgoing IP; several: comma-separated; ranges: 198.51.100.0/24
+```
+
+* Visitors from those addresses use the app as normal. Everyone else gets only
+  "Oops, something went wrong — Proxy didn't match." and every `/api` call returns 403, so nobody can use
+  your AI quota or database from outside.
+* Empty / not set = check off. `npm run dev` on your PC isn't affected.
+* Blocked addresses are logged in Vercel → Logs as `[proxy-check] blocked <ip>` — useful if your proxy's IP changes.
+* The proxy needs a fixed IP (or a known range). A rotating proxy with random IPs will get blocked.
+
 ## Images (Supabase Storage)
 
 Image files are still uploaded to the public `bhw-images` bucket in Supabase, so links in threads you've

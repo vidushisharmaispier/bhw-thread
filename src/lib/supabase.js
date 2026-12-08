@@ -33,6 +33,15 @@ const fromRow = r => normalizeLibEntry({ id: r.id, accountSlot: r.account_slot, 
 
 export async function dbUpsertThread(entry) { await call("upsertThread", { row: toRow(entry) }); }
 export async function dbDeleteThread(id) { await call("deleteThread", { id }); }
+// Remove an image from the library (the file stays online). Older droplet services don't know
+// "hideImage" yet; for those a 'hidden' marker row is added with insertImage instead.
+export async function dbHideImage(url) {
+  try { return await call("hideImage", { url }); }
+  catch (e) {
+    if (e.code !== "bad_action" && !/Unknown database action/i.test(e.message)) throw e;
+    return call("insertImage", { row: { kind: "hidden", url } });
+  }
+}
 export async function dbListThreads() { return ((await call("listThreads")) || []).map(fromRow); }
 export async function dbListAccounts() { return (await call("listAccounts")) || []; }
 export async function dbUpsertAccount(slot, data, updatedAt) { await call("upsertAccount", { slot, data, updatedAt }); }

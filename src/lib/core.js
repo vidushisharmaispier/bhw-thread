@@ -158,6 +158,7 @@ export function freshState() {
     ai: { provider: "local" },
     supabase: { url: "", key: "", bucket: "bhw-images", autoUpload: true },
     library: [],
+    removedAccounts: [],
     accounts: [1, 2, 3, 4].map(i => normalizeAccount(null, i))
   };
 }
@@ -174,11 +175,32 @@ export function normalizeLibEntry(e) {
   };
 }
 
+// Accounts are kept by slot number (1, 2, 3 …). Slots 1–4 are your original accounts and always exist
+// unless you removed them; accounts you add get the next free slot. A removed slot is never reused,
+// so saved threads that point at it never move to another account.
+export function normalizeAccounts(list, removed = []) {
+  const gone = new Set(removed.map(Number));
+  const bySlot = new Map();
+  (Array.isArray(list) ? list : []).forEach((a, i) => {
+    if (!a) return;
+    const slot = Number(a.slot) || i + 1;
+    if (slot < 1 || gone.has(slot) || bySlot.has(slot)) return;
+    bySlot.set(slot, normalizeAccount(a, slot));
+  });
+  [1, 2, 3, 4].forEach(slot => { if (!bySlot.has(slot) && !gone.has(slot)) bySlot.set(slot, normalizeAccount(null, slot)); });
+  const out = [...bySlot.values()].sort((a, b) => a.slot - b.slot);
+  return out.length ? out : [normalizeAccount(null, 1)];
+}
+
+export function nextAccountSlot(accounts = [], removed = [], library = []) {
+  return Math.max(4, ...accounts.map(a => Number(a.slot) || 0), ...removed.map(Number), ...library.map(e => Number(e.accountSlot) || 0)) + 1;
+}
+
 export function normalizeState(s) {
   const st = { ...freshState(), ...(s || {}) };
-  const accs = Array.isArray(s?.accounts) ? s.accounts : [];
-  st.accounts = [1, 2, 3, 4].map(i => normalizeAccount(accs[i - 1], i));
-  if (!st.accounts.some(a => a.id === st.activeAccountId)) st.activeAccountId = "acc_1";
+  st.removedAccounts = (Array.isArray(s?.removedAccounts) ? s.removedAccounts : []).map(Number).filter(n => n > 0);
+  st.accounts = normalizeAccounts(s?.accounts, st.removedAccounts);
+  if (!st.accounts.some(a => a.id === st.activeAccountId)) st.activeAccountId = st.accounts[0]?.id || "acc_1";
   // AI keys never live in the browser: drop any key saved by older versions
   st.ai = { provider: s?.ai?.provider === "server" ? "server" : "local" };
   st.supabase = { url: "", key: "", bucket: "bhw-images", autoUpload: true, ...(s?.supabase || {}) };
@@ -915,7 +937,7 @@ export function keyProblem(k) {
   return "";
 }
 
-export const BRANDING_KEYS = ["name", "rank", "userTitle", "logo", "contact", "website", "notes", "theme", "style", "prevUrls", "prevBBCode", "services", "mascots"];
+export const BRANDING_KEYS = ["name", "rank", "userTitle", "logo", "contact", "website", "notes", "theme", "style", "prevUrls", "prevBBCode", "services", "mascots", "threadOrder"];
 
 export function brandingOf(acc) { const o = {}; BRANDING_KEYS.forEach(k => o[k] = clone(acc[k] ?? "")); return o; }
 

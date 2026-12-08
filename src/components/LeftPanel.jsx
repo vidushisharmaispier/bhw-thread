@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useStore, activeAcc } from "../store.js";
 import { BLOCK_DEFS, BLOCK_LABEL, PALETTE_GROUPS, blockSummary } from "../lib/core.js";
 import { dnd, clearDropMarkers } from "../lib/dnd.js";
 import ImageLibrary from "./ImageLibrary.jsx";
+import { orderThreads } from "../lib/threadOrder.js";
 
 function Palette() {
   const addBlock = useStore(s => s.addBlock);
@@ -30,12 +31,39 @@ function Palette() {
   );
 }
 
-function SavedCard({ e, acc, isCurrent }) {
+// the saved thread being dragged up/down (kept apart from dnd.data so the post doesn't accept it)
+const threadDrag = { id: null };
+
+function SavedCard({ e, acc, isCurrent, sortable }) {
   const st = useStore.getState;
   const [open, setOpen] = useState(false);
+  const [dropSide, setDropSide] = useState(null);
   return (
-    <div className={"saved-item" + (isCurrent ? " current" : "")} title={isCurrent ? "Open now" : "Click to open"}
-      onClick={ev => { if (ev.target.closest("button, .layer-item, input")) return; st().openLibEntry(e, false); }}>
+    <div className={"saved-item" + (isCurrent ? " current" : "") + (sortable ? " sortable" : "") + (dropSide ? " ord-" + dropSide : "")}
+      draggable={sortable}
+      title={(isCurrent ? "Open now" : "Click to open") + (sortable ? " · drag up or down to reorder" : "")}
+      onClick={ev => { if (ev.target.closest("button, .layer-item, input")) return; st().openLibEntry(e, false); }}
+      onDragStart={ev => {
+        if (!sortable || ev.target !== ev.currentTarget) return; // a single section is being dragged instead
+        threadDrag.id = e.id;
+        ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", e.title || "saved thread");
+        ev.currentTarget.classList.add("dragging");
+      }}
+      onDragEnd={ev => { ev.currentTarget.classList.remove("dragging"); threadDrag.id = null; }}
+      onDragOver={ev => {
+        if (!sortable || !threadDrag.id || threadDrag.id === e.id) return;
+        ev.preventDefault(); ev.dataTransfer.dropEffect = "move";
+        const r = ev.currentTarget.getBoundingClientRect();
+        const side = ev.clientY > r.top + r.height / 2 ? "after" : "before";
+        if (side !== dropSide) setDropSide(side);
+      }}
+      onDragLeave={ev => { if (!ev.currentTarget.contains(ev.relatedTarget)) setDropSide(null); }}
+      onDrop={ev => {
+        if (!sortable || !threadDrag.id) return;
+        ev.preventDefault();
+        st().reorderThread(threadDrag.id, e.id, dropSide === "after");
+        threadDrag.id = null; setDropSide(null);
+      }}>
       <div className="nm">{e.isTemplate ? "★ " : ""}{e.title}</div>
       <div className="dt">{e.accountName || "Account " + e.accountSlot} · {e.blocks.length} sections · {new Date(e.updatedAt).toLocaleDateString()}</div>
       {isCurrent && <div className="open-now">● Open now</div>}
@@ -64,15 +92,23 @@ function SavedCard({ e, acc, isCurrent }) {
   );
 }
 
+const PAGE_SIZE = 8;
+
 function Library() {
   const acc = useStore(activeAcc);
   const library = useStore(s => s.data.library);
   const [filter, setFilter] = useState("account");
   const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [filter, q, acc.slot]);
+  const sortable = filter === "account";
   let items = [...library].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-  if (filter === "account") items = items.filter(e => e.accountSlot === acc.slot);
+  if (filter === "account") items = orderThreads(items.filter(e => e.accountSlot === acc.slot), acc.threadOrder);
   if (filter === "templates") items = items.filter(e => e.isTemplate);
   if (q.trim()) items = items.filter(e => (e.title + " " + e.threadTitle + " " + e.accountName).toLowerCase().includes(q.toLowerCase().trim()));
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const cur = Math.min(page, pages);
+  const shown = items.slice((cur - 1) * PAGE_SIZE, cur * PAGE_SIZE);
   return (
     <>
       <input className="inp" placeholder="Search saved threads…" style={{ marginBottom: 8 }} value={q} onChange={e => setQ(e.target.value)} />
@@ -81,7 +117,15 @@ function Library() {
           <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l}</button>)}
       </div>
       {!items.length && <div className="hint">{library.length ? "Nothing matches this filter." : "No saved threads yet. Press Save after building a thread and it appears here."}</div>}
-      {items.map(e => <SavedCard key={e.id} e={e} acc={acc} isCurrent={acc.currentLibId === e.id} />)}
+      {items.length > 1 && <div className="hint" style={{ margin: "0 2px 6px" }}>{sortable ? "Drag a thread up or down to change the order." : "Newest first. Switch to \u201cThis account\u201d to reorder."}</div>}
+      {shown.map(e => <SavedCard key={e.id} e={e} acc={acc} isCurrent={acc.currentLibId === e.id} sortable={sortable} />)}
+      {pages > 1 && (
+        <div className="pager">
+          <button className="btn btn-xs" disabled={cur <= 1} onClick={() => setPage(cur - 1)} aria-label="Previous page">‹ Prev</button>
+          <span>Page {cur} of {pages} <em>· {items.length} threads</em></span>
+          <button className="btn btn-xs" disabled={cur >= pages} onClick={() => setPage(cur + 1)} aria-label="Next page">Next ›</button>
+        </div>
+      )}
       <button className="btn btn-sm btn-block" style={{ marginTop: 8 }} onClick={() => useStore.getState().openModal("save")}>Save as a new copy…</button>
     </>
   );

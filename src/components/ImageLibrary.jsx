@@ -49,7 +49,14 @@ export default function ImageLibrary() {
             <img src={it.url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.closest(".lib-tile").classList.add("broken"); }} />
             <div className="lib-meta">
               <span>{it.graphic || (it.kind === "upload" ? "upload" : "image")}</span>
-              <button title="Copy link" onClick={e => { e.stopPropagation(); navigator.clipboard.writeText(it.url).then(() => st().toast("Image link copied")); }}>⧉</button>
+              <span className="lib-acts">
+                <button title="Copy link" onClick={e => { e.stopPropagation(); navigator.clipboard.writeText(it.url).then(() => st().toast("Image link copied")); }}>⧉</button>
+                <button className="lib-del" title="Remove from the image library" aria-label="Remove from the image library"
+                  onClick={e => {
+                    e.stopPropagation();
+                    if (confirm("Remove this image from your image library?\n\nThreads that already use it aren't changed, and the image stays online.")) st().hideLibraryImage(it.url);
+                  }}>🗑</button>
+              </span>
             </div>
           </div>
         ))}

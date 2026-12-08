@@ -87,13 +87,23 @@ const actions = {
     const q = insertSql("bhw_images", row, pick(row, IMAGE_COLS));
     return one(await query(q.text, q.values));
   },
+  // Rows with kind = 'hidden' mark images removed from the image library (the files themselves stay, so
+  // threads already posted with them keep working). They're always returned, outside the limit.
   async listImages({ accountSlot, limit }) {
     const has = accountSlot !== undefined && accountSlot !== null && accountSlot !== "";
     const n = Math.min(300, Math.max(1, Number(limit) || 60)); // image library asks for more; older callers get 60
-    return (await query(
-      `select * from ${T("bhw_images")} ${has ? "where account_slot = $1" : ""} order by created_at desc limit ${n}`,
+    const rows = (await query(
+      `select * from ${T("bhw_images")} where kind is distinct from 'hidden' ${has ? "and account_slot = $1" : ""} order by created_at desc limit ${n}`,
       has ? [accountSlot] : []
     )).rows;
+    const hidden = (await query(`select * from ${T("bhw_images")} where kind = 'hidden' order by created_at desc limit 2000`)).rows;
+    return [...rows, ...hidden];
+  },
+  // Remove an image from the library: drops its rows and leaves one 'hidden' marker
+  async hideImage({ url }) {
+    const u = String(need(url, "image url")).trim();
+    await query(`delete from ${T("bhw_images")} where url = $1`, [u]);
+    return one(await query(`insert into ${T("bhw_images")} (kind, url) values ('hidden', $1) returning *`, [u]));
   },
 
   // ---------- health check + AI usage cap (server-side callers only) ----------

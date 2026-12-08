@@ -13,6 +13,18 @@ export default function Topbar() {
   const st = useStore.getState;
   const [menu, setMenu] = useState(false);
   const menuRef = useRef(null);
+  const [auth, setAuth] = useState(null); // {enabled, signedIn, user} when the sign-in page is switched on
+
+  useEffect(() => {
+    fetch("/__auth/status", { cache: "no-store" })
+      .then(r => (r.ok && /json/.test(r.headers.get("content-type") || "") ? r.json() : null))
+      .then(a => setAuth(a?.enabled && a.signedIn ? a : null))
+      .catch(() => setAuth(null));
+  }, []);
+  const signOut = () => {
+    st().flushHistory();
+    window.location.href = "/__auth/logout";
+  };
 
   useEffect(() => {
     const close = e => { if (menuRef.current && !menuRef.current.contains(e.target)) setMenu(false); };
@@ -76,8 +88,18 @@ export default function Topbar() {
             <label className="menu-file">⬆ Restore backup<input type="file" accept=".json,application/json" onChange={restoreBackup} /></label>
             <div className="menu-sep" />
             <button className="danger" onClick={() => { if (acc.blocks.length && confirm("Remove all sections from the canvas? (Ctrl+Z to undo)")) st().clearThread(); }}>🗑 Clear this thread</button>
+            {auth && <>
+              <div className="menu-sep" />
+              <button onClick={signOut}>⎋ Sign out{auth.user ? ` (${auth.user})` : ""}</button>
+            </>}
           </div>
         </div>
+        {auth && (
+          <button className="btn btn-ghost signout-btn" title={auth.user ? `Signed in as ${auth.user}` : "Sign out"} onClick={signOut}>
+            <span className="su-avatar" aria-hidden="true">{(auth.user || "?").slice(0, 1).toUpperCase()}</span>
+            <span>Sign out</span>
+          </button>
+        )}
       </div>
     </header>
   );

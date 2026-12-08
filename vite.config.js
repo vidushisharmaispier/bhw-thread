@@ -30,11 +30,45 @@ function localApi() {
   };
 }
 
+// Runs the sign-in page from middleware.js during `npm run dev` too, when AUTH_USERNAME + AUTH_PASSWORD
+// are in .env (on Vercel the same file runs as Routing Middleware). The proxy check stays Vercel-only.
+function localSignIn() {
+  return {
+    name: "local-sign-in",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (!process.env.AUTH_USERNAME || !process.env.AUTH_PASSWORD) return next();
+        try {
+          const chunks = [];
+          if (req.method === "POST" && req.url.startsWith("/__auth/")) for await (const c of req) chunks.push(c);
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) if (v != null && !k.startsWith(":")) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
+          const request = new Request(`http://${req.headers.host || "localhost"}${req.url}`, {
+            method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {})
+          });
+          const { gate } = await server.ssrLoadModule("/middleware.js");
+          const out = await gate(request, { skipProxy: true });
+          if (!out) return next();
+          res.statusCode = out.status;
+          out.headers.forEach((v, k) => res.setHeader(k, v));
+          res.end(Buffer.from(await out.arrayBuffer()));
+        } catch (e) {
+          console.error("[sign-in]", e);
+          next();
+        }
+      });
+    }
+  };
+}
+
 // `npm run build`        -> normal build in dist/ (Vercel)
 // `npm run build:single` -> one self-contained HTML file in dist-single/ (AI features need the Vercel version)
-// Database settings from the project's .env files win over variables already set in Windows / the shell:
-// a DATABASE_URL left over from another project would otherwise silently replace this project's database.
-const DB_KEYS = ["DATABASE_URL", "DB_SCHEMA", "DATABASE_CA_CERT", "DB_POOL_MAX"];
+// Database and sign-in settings from the project's .env files win over variables already set in Windows /
+// the shell: a DATABASE_URL left over from another project would otherwise silently replace this project's
+// database. It also matters when you edit .env while `npm run dev` runs: Vite restarts itself but would keep
+// the old values, so a changed password wouldn't work until a full restart.
+// A # starts a comment only after a space (KEY=value # note), so a password like abc#123 works unquoted.
+const DB_KEYS = ["DATABASE_URL", "DB_SCHEMA", "DATABASE_CA_CERT", "DB_POOL_MAX", "AUTH_USERNAME", "AUTH_PASSWORD", "AUTH_SECRET", "AUTH_DAYS"];
 function dbSettingsFromFiles(mode) {
   const out = {};
   for (const f of [".env", ".env.local", `.env.${mode}`, `.env.${mode}.local`]) {
@@ -55,12 +89,14 @@ function dbSettingsFromFiles(mode) {
 export default defineConfig(({ mode }) => {
   Object.assign(process.env, loadEnv(mode, process.cwd(), "")); // server-only keys (GEMINI_API_KEY…) for local dev
   const dbFromFiles = dbSettingsFromFiles(mode);
+  // a sign-in setting removed from .env switches sign-in off again without a full restart
+  for (const k of ["AUTH_USERNAME", "AUTH_PASSWORD", "AUTH_SECRET", "AUTH_DAYS"]) if (!(k in dbFromFiles)) delete process.env[k];
   for (const [k, v] of Object.entries(dbFromFiles)) {
-    if (process.env[k] && process.env[k] !== v) console.warn(`[env] Using ${k} from your .env file (a different ${k} set in your system environment is ignored)`);
+    if (!k.startsWith("AUTH_") && process.env[k] && process.env[k] !== v) console.warn(`[env] Using ${k} from your .env file (a different ${k} set in your system environment is ignored)`);
     process.env[k] = v;
   }
   return {
-    plugins: mode === "single" ? [react(), viteSingleFile()] : [react(), localApi()],
+    plugins: mode === "single" ? [react(), viteSingleFile()] : [react(), localSignIn(), localApi()],
     base: "./",
     build: { outDir: mode === "single" ? "dist-single" : "dist", chunkSizeWarningLimit: 1500 }
   };

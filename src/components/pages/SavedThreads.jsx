@@ -1,6 +1,17 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useStore } from "../../store.js";
 import { Logo } from "../controls.jsx";
+
+const SIZES = [10, 20, 50, 100];
+const readSize = () => { try { const n = Number(localStorage.getItem("bhw.savedPageSize")); return SIZES.includes(n) ? n : 20; } catch { return 20; } };
+
+// 1 … 4 5 [6] 7 8 … 20
+function pageList(cur, pages) {
+  const set = new Set([1, pages, cur - 2, cur - 1, cur, cur + 1, cur + 2].filter(n => n >= 1 && n <= pages));
+  const out = [];
+  [...set].sort((a, b) => a - b).forEach((n, i, arr) => { if (i && n - arr[i - 1] > 1) out.push("…" + n); out.push(n); });
+  return out;
+}
 
 export default function SavedThreads() {
   const library = useStore(s => s.data.library);
@@ -9,11 +20,19 @@ export default function SavedThreads() {
   const [acc, setAcc] = useState("all");
   const [status, setStatus] = useState("all");
   const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(readSize);
+  useEffect(() => setPage(1), [acc, status, q, size]);
   let items = [...library].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
   if (acc !== "all") items = items.filter(e => String(e.accountSlot) === acc);
   if (status === "templates") items = items.filter(e => e.isTemplate);
   else if (status !== "all") items = items.filter(e => e.status === status);
   if (q.trim()) items = items.filter(e => (e.title + " " + e.threadTitle).toLowerCase().includes(q.trim().toLowerCase()));
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const cur = Math.min(page, pages);
+  const from = (cur - 1) * size;
+  const shown = items.slice(from, from + size);
+  const go = n => { setPage(n); document.querySelector(".page")?.scrollIntoView({ block: "start" }); };
   return (
     <div className="page">
       <h1 className="page-title">Saved threads</h1>
@@ -32,7 +51,7 @@ export default function SavedThreads() {
         <table className="data-table">
           <thead><tr><th>Thread</th><th>Account</th><th>Type</th><th>Sections</th><th>Created</th><th>Updated</th><th /></tr></thead>
           <tbody>
-            {items.map(e => {
+            {shown.map(e => {
               const a = accounts.find(x => x.slot === e.accountSlot);
               return (
                 <tr key={e.id}>
@@ -54,6 +73,25 @@ export default function SavedThreads() {
             })}
           </tbody>
         </table>
+      )}
+      {items.length > 0 && (
+        <div className="table-pager">
+          <span className="hint">Showing {from + 1}–{from + shown.length} of {items.length}</span>
+          {pages > 1 && (
+            <div className="pg-nums">
+              <button className="btn btn-xs" disabled={cur <= 1} onClick={() => go(cur - 1)} aria-label="Previous page">‹ Prev</button>
+              {pageList(cur, pages).map(n => typeof n === "string"
+                ? <span key={n} className="pg-gap">…</span>
+                : <button key={n} className={"btn btn-xs" + (n === cur ? " on" : "")} aria-current={n === cur ? "page" : undefined} onClick={() => go(n)}>{n}</button>)}
+              <button className="btn btn-xs" disabled={cur >= pages} onClick={() => go(cur + 1)} aria-label="Next page">Next ›</button>
+            </div>
+          )}
+          <label className="hint pg-size">Rows per page{" "}
+            <select className="inp" value={size} onChange={e => { const n = Number(e.target.value); setSize(n); try { localStorage.setItem("bhw.savedPageSize", String(n)); } catch {} }}>
+              {SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+        </div>
       )}
     </div>
   );

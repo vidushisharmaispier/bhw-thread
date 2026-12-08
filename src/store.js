@@ -3,13 +3,14 @@ import { immer } from "zustand/middleware/immer";
 import {
   createBlockData, normalizeBlock, normalizeState, freshState, normalizeLibEntry, clone, uid,
   exportBBCode, imgStatus, contentKey, brandingOf, BRANDING_KEYS, defaultStyle,
-  SEED_ACCOUNTS, SEED_BRANDING, SEED_VERSION, SEED_SERVICES, PRESET_THEMES, normalizeService
+  SEED_ACCOUNTS, SEED_BRANDING, SEED_VERSION, SEED_SERVICES, PRESET_THEMES, normalizeService, normalizeAccount, nextAccountSlot
 } from "./lib/core.js";
 import { kvGet, kvSet } from "./lib/storage.js";
 import { parseCompetitorUrl } from "./lib/research.js";
 import { bbcodeToBlocks } from "./lib/bbimport.js";
 import { apiFetchThread, apiAnalyze, apiHealth } from "./lib/api.js";
-import { dbReady, storageReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbInsertImage, dbListImages, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
+import { orderThreads, moveId } from "./lib/threadOrder.js";
+import { dbReady, storageReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbInsertImage, dbListImages, dbHideImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
 
 export const activeAcc = s => s.data.accounts.find(a => a.id === s.data.activeAccountId) || s.data.accounts[0];
 
@@ -388,10 +389,52 @@ export const useStore = create(immer((set, get) => ({
     set(s => { s.data.activeAccountId = id; s.selectedId = null; });
     get().refreshUndo();
   },
+  // Add a new BHW account. It gets the next free slot and syncs to the database like the others.
+  addAccount: ({ name, rank } = {}) => {
+    const nm = String(name || "").trim();
+    if (!nm) return null;
+    const d = get().data;
+    if (d.accounts.some(a => a.name.trim().toLowerCase() === nm.toLowerCase())) { get().toast(`You already have an account called "${nm}"`, { err: true }); return null; }
+    const slot = nextAccountSlot(d.accounts, d.removedAccounts || [], d.library);
+    const acc = normalizeAccount({ name: nm, rank: String(rank || "").trim() || "Jr. VIP" }, slot);
+    acc.brandingUpdatedAt = new Date().toISOString();
+    get().flushHistory();
+    set(s => { s.data.accounts.push(acc); s.data.activeAccountId = acc.id; s.selectedId = null; });
+    get().refreshUndo();
+    if (dbReady) dbUpsertAccount(acc.slot, brandingOf(acc), acc.brandingUpdatedAt).catch(e => console.warn(e));
+    get().toast(`Added ${nm}. Add its logo, colours and services next`);
+    return acc;
+  },
+  // Remove an account. Its saved threads stay in Saved threads; the slot is never reused.
+  removeAccount: id => {
+    const d = get().data;
+    const acc = d.accounts.find(a => a.id === id);
+    if (!acc) return;
+    if (d.accounts.length <= 1) { get().toast("You need at least one account", { err: true }); return; }
+    const now = new Date().toISOString();
+    set(s => {
+      s.data.accounts = s.data.accounts.filter(a => a.id !== id);
+      s.data.removedAccounts = [...new Set([...(s.data.removedAccounts || []), acc.slot])];
+      if (s.data.activeAccountId === id) { s.data.activeAccountId = s.data.accounts[0].id; s.selectedId = null; }
+    });
+    delete hist[id];
+    get().refreshUndo();
+    if (dbReady) dbUpsertAccount(acc.slot, { ...brandingOf(acc), removed: true }, now).catch(e => console.warn(e));
+    get().toast(`Removed ${acc.name}. Its saved threads are still in Saved threads`);
+  },
   updateAccount: (id, fn) => {
     set(s => { const a = s.data.accounts.find(x => x.id === id); if (a) { fn(a); a.brandingUpdatedAt = new Date().toISOString(); } });
     const acc = get().data.accounts.find(x => x.id === id);
     if (dbReady && acc) dbUpsertAccount(acc.slot, brandingOf(acc), acc.brandingUpdatedAt).catch(e => console.warn(e));
+  },
+  // Drag a saved thread up/down: dragId goes before targetId (or after it)
+  reorderThread: (dragId, targetId, after) => {
+    const acc = activeAcc(get());
+    const mine = get().data.library.filter(e => e.accountSlot === acc.slot);
+    const ids = orderThreads(mine, acc.threadOrder).map(e => e.id);
+    const next = moveId(ids, dragId, targetId, after);
+    if (next === ids) return;
+    get().updateAccount(acc.id, a => { a.threadOrder = next; });
   },
   setAi: fn => set(s => { fn(s.data.ai); }),
   setSheetUrl: u => set(s => { s.data.sheetUrl = u; }),
@@ -429,6 +472,18 @@ export const useStore = create(immer((set, get) => ({
       set(s => { s.libImages = { rows, loading: false, error: "", loadedAt: Date.now() }; });
     } catch (e) {
       set(s => { s.libImages.loading = false; s.libImages.error = e.message; s.libImages.loadedAt = Date.now(); });
+    }
+  },
+  // Remove an image from the library. The file stays online, so threads that use it keep working.
+  hideLibraryImage: async url => {
+    const marker = { id: "hidden-" + uid(), kind: "hidden", url, created_at: new Date().toISOString() };
+    set(s => { s.libImages.rows.push(marker); });
+    try {
+      await dbHideImage(url);
+      get().toast("Removed from your image library");
+    } catch (e) {
+      set(s => { s.libImages.rows = s.libImages.rows.filter(r => r.id !== marker.id); });
+      get().toast(`Couldn't remove the image: ${e.message}`);
     }
   },
   // Use a library image: replaces the selected image, adds to the selected gallery / service, or inserts a new image section
@@ -567,6 +622,28 @@ export const useStore = create(immer((set, get) => ({
         set(s => { const x = s.data.library.find(y => y.id === e.id); if (x) x.synced = true; });
       }
       const rows = await dbListAccounts();
+      // accounts added or removed in another browser
+      for (const r of rows) {
+        const slot = Number(r.slot);
+        const d = get().data;
+        const removedHere = (d.removedAccounts || []).includes(slot);
+        const local = d.accounts.find(a => a.slot === slot);
+        if (r.data?.removed) {
+          if (local && d.accounts.length > 1 && (!local.brandingUpdatedAt || new Date(r.updated_at) >= new Date(local.brandingUpdatedAt))) {
+            set(s => {
+              s.data.accounts = s.data.accounts.filter(a => a.slot !== slot);
+              s.data.removedAccounts = [...new Set([...(s.data.removedAccounts || []), slot])];
+              if (!s.data.accounts.some(a => a.id === s.data.activeAccountId)) s.data.activeAccountId = s.data.accounts[0].id;
+            });
+          } else if (!local && !removedHere) set(s => { s.data.removedAccounts = [...(s.data.removedAccounts || []), slot]; });
+        } else if (!local && !removedHere && slot > 0) {
+          const acc = normalizeAccount({ ...r.data, slot }, slot);
+          acc.brandingUpdatedAt = r.updated_at;
+          set(s => { s.data.accounts.push(acc); s.data.accounts.sort((a, b) => a.slot - b.slot); });
+        } else if (!local && removedHere) {
+          await dbUpsertAccount(slot, { ...r.data, removed: true }, new Date().toISOString()); // removed here while offline
+        }
+      }
       for (const acc of get().data.accounts) {
         const r = rows.find(x => x.slot === acc.slot);
         if (r && (!acc.brandingUpdatedAt || new Date(r.updated_at) > new Date(acc.brandingUpdatedAt))) {
