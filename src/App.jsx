@@ -109,7 +109,7 @@ function useCaptureListener() {
     return () => { clearInterval(ping); clearTimeout(stop); window.removeEventListener("message", onMsg); };
   }, [ready]);
 }
-
+// /only for redeploy
 export default function App() {
   const ready = useStore(s => s.ready);
   const modal = useStore(s => s.modal);
