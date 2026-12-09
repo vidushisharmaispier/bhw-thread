@@ -1,4 +1,5 @@
-import { EmojiButton, NamedColorsButton, snapIntoText } from "./Pickers.jsx";
+import { EmojiButton, NamedColorsButton, snapIntoText, FontPicker } from "./Pickers.jsx";
+import { XF_FONTS } from "../lib/core.js";
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../store.js";
 import { bbToHtml, htmlToBB, canEditVisually } from "../lib/richtext.js";
@@ -41,8 +42,9 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
   const selectedId = useStore(s => s.selectedId);
   useEffect(() => { lastOut.current = null; setMode(canEditVisually(value) ? "visual" : "code"); }, [selectedId]); // eslint-disable-line
 
+  const preview = useRef(null); // while hovering a font: { html, start, end } to put back afterwards
   const emit = () => {
-    if (!ed.current) return;
+    if (!ed.current || preview.current) return; // a font preview is not an edit
     if (!ed.current.firstChild) ed.current.innerHTML = "<div><br></div>";
     const bb = htmlToBB(ed.current);
     lastOut.current = bb;
@@ -83,6 +85,47 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
     emit();
   };
   const keep = e => e.preventDefault(); // toolbar buttons don't steal the cursor
+
+  // selection as character positions, so it can be put back after the editor's content is restored
+  const getOffsets = () => {
+    const sel = window.getSelection();
+    if (!sel.rangeCount || !ed.current.contains(sel.anchorNode)) return null;
+    const r = sel.getRangeAt(0), pre = document.createRange();
+    pre.selectNodeContents(ed.current); pre.setEnd(r.startContainer, r.startOffset);
+    const start = pre.toString().length;
+    return { start, end: start + r.toString().length };
+  };
+  const setOffsets = ({ start, end }) => {
+    const w = document.createTreeWalker(ed.current, NodeFilter.SHOW_TEXT);
+    let n, pos = 0, sNode = null, sOff = 0, eNode = null, eOff = 0;
+    while ((n = w.nextNode())) {
+      const len = n.nodeValue.length;
+      if (!sNode && start <= pos + len) { sNode = n; sOff = start - pos; }
+      if (end <= pos + len) { eNode = n; eOff = end - pos; break; }
+      pos += len;
+    }
+    if (!sNode || !eNode) return;
+    const r = document.createRange(); r.setStart(sNode, sOff); r.setEnd(eNode, eOff);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  };
+  // show the selected text (or the cursor's line) in a font without saving it
+  const previewFont = font => {
+    if (!ed.current) return;
+    if (font === null) { // put everything back
+      if (preview.current) { ed.current.innerHTML = preview.current.html; const p = preview.current; preview.current = null; setOffsets(p); }
+      return;
+    }
+    ed.current.focus();
+    if (!preview.current) {
+      lineSelect();
+      const o = getOffsets();
+      if (!o) return;
+      preview.current = { html: ed.current.innerHTML, ...o };
+    } else { ed.current.innerHTML = preview.current.html; setOffsets(preview.current); }
+    document.execCommand("styleWithCSS", false, false);
+    document.execCommand("fontName", false, font);
+  };
+  const pickFont = font => { previewFont(null); if (font) cmd("fontName", font); };
   // turn the current line(s) into bullets (or back into normal lines)
   const toggleList = kind => {
     ed.current.focus();
@@ -132,6 +175,7 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
           <label className="rt-custom" title="Any colour" onMouseDown={remember}>🎨<input type="color" onChange={e => cmd("foreColor", e.target.value.toUpperCase())} /></label>
           <NamedColorsButton onPick={c => cmd("foreColor", c)} />
           <span className="rt-sep" />
+          <FontPicker fonts={XF_FONTS} value="" label="Aa" title="Font (hover to preview on the selected text)" onPreview={previewFont} onPick={pickFont} />
           <select title="Text size" value="" onMouseDown={remember} onChange={e => { if (e.target.value) cmd("fontSize", e.target.value); }}>
             {SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

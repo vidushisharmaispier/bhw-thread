@@ -72,7 +72,7 @@ export function createBlockData(type, overrides = {}) {
   switch (type) {
     case "heading":
       // gradientColors: your own gradient (start, middle, end); empty = the account's colours
-      return { ...base, kicker: "SECTION", title: "Your Headline Here", subtitle: "", font: "", size: "7", align: "CENTER", gradient: null, color: "primary", gradientColors: [], symbolColor: "", ...overrides };
+      return { ...base, kicker: "SECTION", title: "Your Headline Here", subtitle: "", font: "", size: "7", align: "CENTER", gradient: null, color: "primary", gradientColors: [], symbolColor: "", bold: true, italic: false, underline: false, upper: false, ...overrides };
     case "paragraph":
       return { ...base, text: "Write your paragraph copy here. You can use [B]bold[/B], [I]italic[/I] and [URL='https://example.com']links[/URL].", font: "", size: "", align: "LEFT", bold: false, italic: false, color: "", ...overrides };
     case "image":
@@ -125,6 +125,10 @@ export function normalizeBlock(raw) {
   const merged = { ...b, ...raw, type, id: raw.id || b.id };
   delete merged.open;
   if (type === "gallery") merged.items = Array.isArray(merged.items) ? merged.items.map(it => ({ localData: "", url: "", attachId: "", useAttach: false, caption: "", ...it })) : [];
+  if (type === "heading") {
+    merged.bold = merged.bold !== false; // older headings were always bold
+    merged.italic = !!merged.italic; merged.underline = !!merged.underline; merged.upper = !!merged.upper;
+  }
   if (type === "heading") merged.gradientColors = (Array.isArray(merged.gradientColors) ? merged.gradientColors : []).filter(c => ["primary", "secondary", "accent"].includes(c) || isHex(c)).slice(0, 3);
   if (type === "spoiler") {
     merged.items = Array.isArray(merged.items) ? merged.items.map(it => ({ localData: "", url: "", attachId: "", useAttach: false, caption: "", ...it })) : [];
@@ -576,8 +580,12 @@ export function compileBlock(b, ctx) {
       if (b.kicker?.trim()) lines.push(`[FONT=Courier New][SIZE=2][COLOR=${MUTED}]✦  ${b.kicker.trim().toUpperCase()}  ✦[/COLOR][/SIZE][/FONT]`);
       if (b.title?.trim()) {
         const sym = resolveColor(b.symbolColor, t);
-        const main = grad ? gradientBB(b.title.trim(), headingGradient(b, t), sym) : solidWithSymbols(b.title.trim(), col, sym);
-        lines.push(`[FONT=${hf}][SIZE=${b.size || "7"}][B]${main}[/B][/SIZE][/FONT]`);
+        const text = b.upper ? b.title.trim().toUpperCase() : b.title.trim();
+        let main = grad ? gradientBB(text, headingGradient(b, t), sym) : solidWithSymbols(text, col, sym);
+        if (b.underline) main = `[U]${main}[/U]`;
+        if (b.italic) main = `[I]${main}[/I]`;
+        if (b.bold !== false) main = `[B]${main}[/B]`;
+        lines.push(`[FONT=${hf}][SIZE=${b.size || "7"}]${main}[/SIZE][/FONT]`);
       }
       if (b.subtitle?.trim()) lines.push(`[FONT=${hf}][SIZE=4][I][COLOR=${t.secondary}]${b.subtitle.trim()}[/COLOR][/I][/SIZE][/FONT]`);
       if (!lines.length) return ctx.preview ? "[ICODE]Empty heading[/ICODE]" : "";
@@ -1047,6 +1055,28 @@ export const BRANDING_KEYS = ["name", "rank", "userTitle", "logo", "contact", "w
 export function brandingOf(acc) { const o = {}; BRANDING_KEYS.forEach(k => o[k] = clone(acc[k] ?? "")); return o; }
 
 export function contentKey(blocks) { return JSON.stringify((blocks || []).map(({ id, ...rest }) => rest)); }
+
+// Same thread content? Compares sections and the thread title, ignoring section ids and the order of fields
+// (the database hands JSON back with its keys reordered, so a plain string compare would see changes that aren't there).
+function stableJson(v) {
+  if (Array.isArray(v)) return "[" + v.map(stableJson).join(",") + "]";
+  if (v && typeof v === "object") return "{" + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ":" + stableJson(v[k])).join(",") + "}";
+  return JSON.stringify(v ?? null);
+}
+export function threadKey(blocks, threadTitle) {
+  const bs = (blocks || []).map(b => normalizeBlock(clone(b))).filter(Boolean).map(({ id, ...rest }) => rest);
+  return stableJson(bs) + "\u0000" + String(threadTitle || "").trim();
+}
+export function sameThreadContent(a, b) { return threadKey(a?.blocks, a?.threadTitle) === threadKey(b?.blocks, b?.threadTitle); }
+// short fingerprint of a thread's content (cyrb53), so the app can remember a version without storing a second copy
+export function threadHash(x) {
+  const str = threadKey(x?.blocks, x?.threadTitle);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
 
 export function dataUrlToBlob(d) {
   const [head, b64] = d.split(",");

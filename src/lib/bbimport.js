@@ -1,6 +1,6 @@
 // Turn pasted XenForo BBCode into normal, editable sections (headings, text, images, tables, lists, spoilers, buttons…).
 // Anything it can't map cleanly (complex tables, media embeds, code) becomes a Custom BBCode section, so nothing is lost.
-import { createBlockData, normalizeBlock, gradientStopsFromBB } from "./core.js";
+import { createBlockData, normalizeBlock, gradientStopsFromBB, XF_FONTS } from "./core.js";
 
 const OPEN_RE = /\[(CENTER|LEFT|RIGHT|INDENT|TABLE|SPOILER|QUOTE|LIST|CODE|IMG|HR|MEDIA|HEADING|ATTACH)((?:=|\s)[^\]]*)?\]/i;
 const INLINE_TAGS = ["B", "I", "U", "S", "COLOR", "SIZE", "FONT", "URL", "EMAIL", "ISPOILER", "ICODE"];
@@ -172,7 +172,10 @@ function textBlocks(text, align, ctx) {
     if (oneLine && plain.length <= 90 && (size >= 5 || (wholeBold && plain.length <= 60 && !/[.,;]$/.test(plain) && (size >= 4 || plain.length <= 45)))) {
       flush();
       const gradient = colorCount(unit) >= 4;
-      out.push(createBlockData("heading", { kicker, title: plain, subtitle: "", size: size >= 7 ? "7" : size === 6 ? "6" : "5", align, gradient, color: gradient ? "" : (firstHex(unit) || "primary"), gradientColors: gradient ? gradientStopsFromBB(unit) : [] }));
+      const font = (unit.match(/\[FONT=["']?([^\]"']+)["']?\]/i) || [])[1] || "";
+      out.push(createBlockData("heading", { kicker, title: plain, subtitle: "", size: size >= 7 ? "7" : size === 6 ? "6" : size >= 4 ? String(Math.max(4, size)) : "5", align, gradient, color: gradient ? "" : (firstHex(unit) || "primary"), gradientColors: gradient ? gradientStopsFromBB(unit) : [],
+        font: XF_FONTS.find(f => f.toLowerCase() === font.trim().toLowerCase()) || "",
+        bold: wholeBold || /\[B\]/i.test(unit), italic: /\[I\]/i.test(unit) && stripBB(unit.replace(/\[I\][\s\S]*?\[\/I\]/gi, "")).trim() === "", underline: /\[U\][\s\S]*\[\/U\]/i.test(unit) && stripBB(unit.replace(/\[U\][\s\S]*?\[\/U\]/gi, "")).trim() === "" }));
       kicker = "";
       continue;
     }

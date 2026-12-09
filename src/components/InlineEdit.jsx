@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { useStore } from "../store.js";
 import { resolveColor, XF_SIZES, DIVIDER_STYLES, readAndCompressImage, headingGradient, compileBlock, makeCtx, renderBBCode } from "../lib/core.js";
 import RichText from "./RichText.jsx";
+import HeadingStyle from "./HeadingTools.jsx";
 import { canEditVisually } from "../lib/richtext.js";
 
 // A plain text field drawn in place on the post (no formatting): headline, subtitle, button label…
@@ -143,9 +144,11 @@ function InlineFields({ b, acc, focus }) {
     const grad = b.gradient === null || b.gradient === undefined ? !!s.gradient : !!b.gradient;
     // show the gradient while editing (text filled with the gradient, the cursor stays visible)
     const gradStyle = grad && b.title?.trim() ? { backgroundImage: `linear-gradient(90deg, ${headingGradient(b, t).join(", ")})`, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", WebkitTextFillColor: "transparent", caretColor: t.primary, display: "inline-block", maxWidth: "100%" } : { color };
-    return <div style={{ textAlign: al }}>
+    const look = { fontWeight: b.bold === false ? 400 : 700, fontStyle: b.italic ? "italic" : undefined, textDecoration: b.underline ? "underline" : undefined, textTransform: b.upper ? "uppercase" : undefined };
+    return <div style={{ textAlign: al, position: "relative" }}>
+      {focus && <div className="head-bar"><HeadingStyle b={b} def={s.headingFont || "Georgia"} compact /></div>}
       <InlinePlain value={b.kicker} onChange={set("kicker")} placeholder="SMALL LABEL (optional)" upper style={{ fontFamily: "Courier New, monospace", fontSize: 10, color: "#94A3B8", letterSpacing: 1 }} />
-      <InlinePlain value={b.title} onChange={set("title")} placeholder="Headline" style={{ fontFamily: headFont, fontSize: px(b.size || "7"), fontWeight: 700, lineHeight: 1.2, ...gradStyle }} />
+      <InlinePlain value={b.title} onChange={set("title")} placeholder="Headline" upper={!!b.upper} style={{ fontFamily: headFont, fontSize: px(b.size || "7"), lineHeight: 1.2, ...look, ...gradStyle }} />
       <InlinePlain value={b.subtitle} onChange={set("subtitle")} placeholder="Subtitle (optional)" style={{ fontFamily: headFont, fontSize: px("4"), fontStyle: "italic", color: t.secondary }} />
     </div>;
   }

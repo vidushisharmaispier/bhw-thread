@@ -42,7 +42,10 @@ function handleDrop(at) {
   else if (d.kind === "lib") st.insertBlocks([d.block], at);
 }
 
-const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc }) {
+const BlockNode = memo(function BlockNode({ b: saved, index, count, selected, ctxAcc }) {
+  // while you hover a font in the side panel, show this section in it (not saved)
+  const previewFont = useStore(s => s.fontPreview?.id === saved.id ? s.fontPreview.font : undefined);
+  const b = useMemo(() => previewFont === undefined ? saved : { ...saved, font: previewFont }, [saved, previewFont]);
   const st = useStore.getState;
   const nodeRef = useRef(null);
   const [drop, setDrop] = useState(null);

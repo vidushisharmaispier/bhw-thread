@@ -178,3 +178,17 @@ describe("spoiler position", () => {
     expect([b.align, b.textAlign]).toEqual(["RIGHT", ""]);
   });
 });
+
+describe("heading styles", () => {
+  it("outputs bold / italic / underline / caps and reads them back from pasted BBCode", async () => {
+    const { normalizeBlock, compileBlock, makeCtx, freshState } = await import("../src/lib/core.js");
+    const { bbcodeToBlocks } = await import("../src/lib/bbimport.js");
+    const ctx = makeCtx(freshState().accounts[0], false);
+    const h = extra => compileBlock(normalizeBlock({ id: "h", type: "heading", kicker: "", title: "Fast Ads", gradient: false, color: "#FF0000", ...extra }), ctx);
+    expect(h({})).toContain("[B][COLOR=#FF0000]Fast Ads[/COLOR][/B]");            // old headings stay bold
+    expect(h({ bold: false, italic: true, underline: true, upper: true, size: "6", font: "Tahoma" }))
+      .toContain("[FONT=Tahoma][SIZE=6][I][U][COLOR=#FF0000]FAST ADS[/COLOR][/U][/I][/SIZE][/FONT]");
+    const [p] = bbcodeToBlocks("[CENTER][FONT=Courier New][SIZE=6][B][I]Big Title[/I][/B][/SIZE][/FONT][/CENTER]");
+    expect([p.type, p.font, p.size, p.bold, p.italic, p.underline]).toEqual(["heading", "Courier New", "6", true, true, false]);
+  });
+});

@@ -9,6 +9,8 @@ import {
   ImageSource, WidthControl, GridEditor, Logo
 } from "./controls.jsx";
 import { RewriteBlock, GraphicTools } from "./AiTools.jsx";
+import { FontPicker } from "./Pickers.jsx";
+import HeadingStyle from "./HeadingTools.jsx";
 
 const ALIGN = [["LEFT", "Left"], ["CENTER", "Center"], ["RIGHT", "Right"]];
 const FONT_OPTS = [["", "Account default"], ...XF_FONTS.map(f => [f, f])];
@@ -55,6 +57,7 @@ function BlockForm({ b, acc }) {
         <Field label="Small label above (kicker)"><TextInput value={b.kicker} onChange={set("kicker")} placeholder="e.g. BHW MARKETPLACE" /></Field>
         <Field label="Headline"><TextInput value={b.title} onChange={set("title")} primary /></Field>
         <Field label="Subtitle"><TextInput value={b.subtitle} onChange={set("subtitle")} /></Field>
+        <Field label="Font & style"><HeadingStyle b={b} def={acc.style.headingFont || "Georgia"} /></Field>
         <Field label="Color style"><Seg value={b.gradient} onChange={setNow("gradient")} options={[[null, "Account"], [true, "Gradient"], [false, "Solid"]]} /></Field>
         {(b.gradient === false || (b.gradient === null && !acc.style.gradient)) && <Field label="Solid color"><ColorToken value={b.color} onChange={setNow("color")} theme={theme} /></Field>}
         {(b.gradient === true || (b.gradient === null && acc.style.gradient)) && <GradientColors b={b} up={up} theme={theme} />}
@@ -63,7 +66,7 @@ function BlockForm({ b, acc }) {
       </>;
       more = <>
         <Range label="Size" value={Number(b.size)} min={4} max={7} format={v => `Size ${v}`} onChange={v => up(d => { d.size = String(v); })} />
-        <Row><Field label="Font"><Select value={b.font} onChange={setNow("font")} options={FONT_OPTS} /></Field><Field label="Align"><Select value={b.align} onChange={setNow("align")} options={ALIGN} /></Field></Row>
+        <Field label="Align"><Select value={b.align} onChange={setNow("align")} options={ALIGN} /></Field>
       </>;
       break;
     case "paragraph":
@@ -71,7 +74,7 @@ function BlockForm({ b, acc }) {
       more = <>
         <Field label="Align"><Seg value={b.align} onChange={setNow("align")} options={[...ALIGN, ["JUSTIFY", "Justify"]]} /></Field>
         <Row>
-          <Field label="Font"><Select value={b.font} onChange={setNow("font")} options={FONT_OPTS} /></Field>
+          <Field label="Font"><BlockFont b={b} setNow={setNow} def={acc.style.bodyFont || "Verdana"} /></Field>
           <Field label="Size"><Select value={b.size} onChange={setNow("size")} options={[["", "Account default"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"], ["6", "6"]]} /></Field>
         </Row>
         <Field label="Text color"><ColorToken value={b.color} onChange={setNow("color")} theme={theme} allowNone /></Field>
@@ -268,6 +271,15 @@ function Empty({ acc }) {
     </div>
     {local > 0 && <div className="notice warn">{local} image(s) still need a hosted link before you post. Fix them in Export BBCode.</div>}
   </>;
+}
+
+// A section's font: BHW's fonts, each shown in its own style; hovering one shows it on the post
+function BlockFont({ b, setNow, def }) {
+  const st = useStore.getState;
+  useEffect(() => () => st().setFontPreview(null), [b.id]); // eslint-disable-line
+  return <FontPicker fonts={XF_FONTS} value={b.font || ""} defaultLabel={`Account default (${def})`}
+    onPreview={f => st().setFontPreview(f === null ? null : { id: b.id, font: f })}
+    onPick={f => setNow("font")(f)} />;
 }
 
 // Where a spoiler's button sits, and how the text inside is aligned

@@ -4116,3 +4116,100 @@ tr:hover .inline-x,
   min-width: 0;
   font-size: 12px;
 }
+
+/* font picker */
+.font-btn {
+  font-size: 12px;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.f-group .font-pick,
+.f-group .font-btn {
+  width: 100%;
+}
+.f-group .font-btn {
+  height: 34px;
+  text-align: left;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pk-fonts .font-opt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 16px;
+}
+.pk-fonts .font-opt:hover,
+.pk-fonts .font-opt.hi,
+.pk-fonts .font-opt:focus-visible {
+  background: var(--ui-input);
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+.pk-fonts .font-opt.on {
+  font-weight: 700;
+}
+
+/* heading styles: font, H1-H4, B I U AA (side panel and the toolbar on the heading) */
+.hs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.hs-row .font-pick { flex: 1 1 100%; }
+.hs-compact .font-pick { flex: 0 0 auto; }
+.hs-compact .font-btn { height: 26px; max-width: 150px; }
+.hs-group {
+  display: inline-flex;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--ui-panel, #fff);
+}
+.hs-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.hs-btn + .hs-btn { border-left: 1px solid var(--ui-border); }
+.hs-btn:hover { background: var(--ui-input); }
+.hs-btn.on {
+  background: var(--ui-accent);
+  color: var(--ui-accent-ink, #fff);
+}
+.hs-compact .hs-btn { height: 24px; min-width: 26px; padding: 0 6px; }
+.head-bar {
+  width: fit-content;
+  max-width: 100%;
+  margin: 2px auto 8px;
+  position: relative;
+  z-index: 41;
+  background: var(--ui-panel, #fff);
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  padding: 4px 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .22);
+  text-align: left;
+}

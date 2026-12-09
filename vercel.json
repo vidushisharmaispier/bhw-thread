@@ -27,5 +27,16 @@
       "source": "/((?!api/|__auth/)[^.]*)",
       "destination": "/index.html"
     }
+  ],
+  "headers": [
+    {
+      "source": "/((?!api/|__auth/|assets/).*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, must-revalidate"
+        }
+      ]
+    }
   ]
 }

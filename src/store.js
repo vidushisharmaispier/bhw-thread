@@ -3,7 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import {
   createBlockData, normalizeBlock, normalizeState, freshState, normalizeLibEntry, clone, uid,
   exportBBCode, imgStatus, contentKey, brandingOf, BRANDING_KEYS, defaultStyle,
-  SEED_ACCOUNTS, SEED_BRANDING, SEED_VERSION, SEED_SERVICES, PRESET_THEMES, normalizeService, normalizeAccount, nextAccountSlot
+  SEED_ACCOUNTS, SEED_BRANDING, SEED_VERSION, SEED_SERVICES, PRESET_THEMES, normalizeService, normalizeAccount, nextAccountSlot, sameThreadContent, threadHash
 } from "./lib/core.js";
 import { kvGet, kvSet } from "./lib/storage.js";
 import { parseCompetitorUrl } from "./lib/research.js";
@@ -48,6 +48,18 @@ function applySeed(data) {
 }
 
 // walk every image in a thread: returns [{ blockId, where, item }]
+// Which saved version the thread on the canvas was opened from (or last saved as). It lets the app tell
+// "you have unsaved changes" apart from "someone saved a newer version on another computer".
+const ms = x => (x ? new Date(x).getTime() || 0 : 0);
+export function canvasBase(acc) { return acc?.currentLibId && acc.libBase?.id === acc.currentLibId ? acc.libBase : null; }
+function setBase(acc, entry) { acc.libBase = entry && acc.currentLibId === entry.id ? { id: entry.id, at: entry.updatedAt, h: threadHash(entry) } : null; }
+const canvasOf = acc => ({ blocks: acc.blocks, threadTitle: acc.threadTitle });
+// the canvas still holds exactly the version it was opened from (no edits since)
+const canvasClean = acc => { const b = canvasBase(acc); return !!b && b.h === threadHash(canvasOf(acc)); };
+// the canvas is based on the newest saved version this browser knows about
+const baseIsLatest = (acc, e) => { const b = canvasBase(acc); return !!b && ms(b.at) >= ms(e.updatedAt); };
+let syncing = null, lastSync = 0;
+
 export function imageRefs(acc) {
   const out = [];
   acc.blocks.forEach(b => {
@@ -91,6 +103,12 @@ export const useStore = create(immer((set, get) => ({
     if (raw) { try { data = normalizeState(typeof raw === "string" ? JSON.parse(raw) : raw); } catch {} }
     if (!data) data = freshState();
     applySeed(data);
+    // threads opened before the app tracked versions: if the canvas still matches the saved copy, it's based on it
+    data.accounts.forEach(a => {
+      if (!a.currentLibId || canvasBase(a)) return;
+      const e = data.library.find(x => x.id === a.currentLibId);
+      if (e && sameThreadContent(canvasOf(a), e)) setBase(a, e);
+    });
     set(s => { s.data = data; s.ready = true; });
     get().refreshUndo();
     if (dbReady) get().syncDb(true);
@@ -98,6 +116,13 @@ export const useStore = create(immer((set, get) => ({
     get().loadCompetitors();
     apiHealth().then(h => set(s => { s.aiReady = !!h.ai; s.aiModel = h.model; s.aiInfo = { provider: h.provider, label: h.label, model: h.model, keyEnv: h.keyEnv }; }))
       .catch(() => set(s => { s.aiReady = false; s.aiInfo = null; }));
+    // coming back to the tab: fetch what was saved on other computers in the meantime
+    if (dbReady && typeof document !== "undefined" && !window.__syncOnFocus) {
+      window.__syncOnFocus = true;
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && Date.now() - lastSync > 15000) get().syncDb(true);
+      });
+    }
     if (typeof window !== "undefined" && !window.__aiLimitHook) {
       window.__aiLimitHook = true;
       window.addEventListener("ai-limit", ev => set(s => { s.aiLimit = { ...ev.detail, at: Date.now() }; }));
@@ -218,7 +243,7 @@ export const useStore = create(immer((set, get) => ({
   toast: (msg, opts = {}) => {
     const id = uid("t");
     set(s => { s.toasts = [...s.toasts.slice(-1), { id, msg, err: !!opts.err, action: opts.action || null }]; });
-    setTimeout(() => get().dismissToast(id), opts.err || opts.action ? 6000 : 2600);
+    setTimeout(() => get().dismissToast(id), opts.ms || (opts.err || opts.action ? 6000 : 2600));
   },
   dismissToast: id => set(s => { s.toasts = s.toasts.filter(t => t.id !== id); }),
 
@@ -228,6 +253,8 @@ export const useStore = create(immer((set, get) => ({
   closeModal: () => set(s => { s.modal = null; }),
   setLeftTab: t => set(s => { s.leftTab = t; }),
   select: id => set(s => { s.selectedId = id; }),
+  fontPreview: null, // { id, font } while you hover a font in the side panel: the post shows it, nothing is saved
+  setFontPreview: v => set(s => { s.fontPreview = v; }),
   libLoaded: false, // saved threads have been loaded from the database (or there's none)
   inlineAll: (() => { try { return localStorage.getItem("bhw.inlineAll") === "1"; } catch { return false; } })(),
   // how the post is shown: zoom (0.5–2) and screen size (desktop / tablet / mobile); remembered per browser
@@ -399,6 +426,7 @@ export const useStore = create(immer((set, get) => ({
     get().flushHistory();
     set(s => { s.data.activeAccountId = id; s.selectedId = null; });
     get().refreshUndo();
+    get().reconcileOpenThread();
   },
   // Add a new BHW account. It gets the next free slot and syncs to the database like the others.
   addAccount: ({ name, rank } = {}) => {
@@ -549,6 +577,7 @@ export const useStore = create(immer((set, get) => ({
         bbcode: exportBBCode(acc).bbcode, accountName: acc.name, accountSlot: acc.slot, updatedAt: now, synced: false
       });
       acc.currentLibId = entry.id;
+      setBase(acc, entry);
       entryId = entry.id;
     });
     if (!dbReady) return { db: false };
@@ -564,6 +593,19 @@ export const useStore = create(immer((set, get) => ({
     if (!acc.blocks.length && acc.manualBBCode == null) { s0.toast("Nothing to save yet. Add some sections first", { err: true }); return; }
     const existing = s0.data.library.find(e => e.id === acc.currentLibId);
     const name = existing?.title || acc.threadTitle?.trim() || acc.blocks.find(b => b.type === "heading")?.title || "Untitled thread";
+    if (existing && !sameThreadContent(canvasOf(acc), existing) && canvasBase(acc) && !baseIsLatest(acc, existing)) {
+      // a newer version was saved on another computer after this one was opened
+      if (canvasClean(acc)) { // nothing changed here: saving would only undo their changes
+        get().toast(`A newer version of "${name}" was saved on another computer`, { err: true, action: { label: "Load it", fn: () => get().loadLatestSaved() } });
+        return;
+      }
+      set(s => { s.saving = true; });
+      try {
+        const res = await get().saveEntry({ asNew: true, name: `${name} (my changes)`, isTemplate: false });
+        get().toast(`"${name}" was saved on another computer after you opened it, so yours is saved as a copy: "${name} (my changes)"`, { err: !res.db && !!res.dbError });
+      } finally { set(s => { s.saving = false; }); }
+      return;
+    }
     set(s => { s.saving = true; });
     try {
       const res = await get().saveEntry({ asNew: !existing, name, isTemplate: existing?.isTemplate || false });
@@ -576,9 +618,17 @@ export const useStore = create(immer((set, get) => ({
     const acc = activeAcc(get());
     if (!asTemplate && acc.currentLibId === entry.id) { get().toast(`"${entry.title}" is already open`); return; }
     // keep the thread you're leaving: update it first if it changed
+    // (unless the canvas is an older, untouched version: then there's nothing of yours to keep, and saving it
+    // would undo what was saved on another computer. Edits made on an older version are kept as a copy.)
     const cur = get().data.library.find(x => x.id === acc.currentLibId);
-    if (cur && (contentKey(cur.blocks) !== contentKey(acc.blocks) || (cur.threadTitle || "") !== (acc.threadTitle || ""))) {
-      try { await get().saveEntry({ asNew: false, name: cur.title, isTemplate: cur.isTemplate }); } catch (e) { console.warn(e); }
+    if (cur && !sameThreadContent(canvasOf(acc), cur) && !(canvasClean(acc) && !baseIsLatest(acc, cur))) {
+      try {
+        if (baseIsLatest(acc, cur)) await get().saveEntry({ asNew: false, name: cur.title, isTemplate: cur.isTemplate });
+        else {
+          await get().saveEntry({ asNew: true, name: `${cur.title} (my changes)`, isTemplate: false });
+          get().toast(`"${cur.title}" was saved on another computer, so your unsaved changes were kept as "${cur.title} (my changes)"`, { err: true });
+        }
+      } catch (e) { console.warn(e); }
     }
     get().flushHistory();
     get().doc((a, s) => {
@@ -586,6 +636,7 @@ export const useStore = create(immer((set, get) => ({
       a.threadTitle = entry.threadTitle || "";
       a.manualBBCode = null;
       a.currentLibId = (!asTemplate && entry.accountSlot === a.slot) ? entry.id : null;
+      setBase(a, entry);
       a.origin = asTemplate ? "manual" : (entry.status === "generated" ? "ai" : "manual");
       s.selectedId = null;
     });
@@ -633,8 +684,14 @@ export const useStore = create(immer((set, get) => ({
       else set(s => { s.data.libDeleted = [...(s.data.libDeleted || []), id]; });
     }
   },
-  syncDb: async (silent = false) => {
-    if (!dbReady) return;
+  syncDb: (silent = false) => {
+    if (!dbReady) return Promise.resolve();
+    if (syncing) return syncing;
+    lastSync = Date.now();
+    syncing = get()._syncDb(silent).finally(() => { syncing = null; lastSync = Date.now(); });
+    return syncing;
+  },
+  _syncDb: async (silent = false) => {
     try {
       for (const id of [...(get().data.libDeleted || [])]) { await dbDeleteThread(id); set(s => { s.data.libDeleted = s.data.libDeleted.filter(x => x !== id); }); }
       const remote = await dbListThreads();
@@ -644,6 +701,7 @@ export const useStore = create(immer((set, get) => ({
         s.data.library = [...byId.values()].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
         s.libLoaded = true;
       });
+      get().reconcileOpenThread();
       for (const e of get().data.library.filter(x => !x.synced)) {
         await dbUpsertThread(e);
         set(s => { const x = s.data.library.find(y => y.id === e.id); if (x) x.synced = true; });
@@ -693,13 +751,41 @@ export const useStore = create(immer((set, get) => ({
       if (!get().libLoaded) set(s => { s.libLoaded = true; });
     }
   },
-  // Open a saved thread from its link (/thread/<id>). On another computer the saved threads may still be
-  // loading from the database, so it waits for them (up to 20 s) before saying the thread wasn't found.
+  // Put the saved version of the open thread on the canvas (Undo brings back what was there).
+  loadLatestSaved: (msg) => {
+    const acc = activeAcc(get());
+    const e = get().data.library.find(x => x.id === acc.currentLibId);
+    if (!e) return;
+    get().flushHistory();
+    get().doc((a, s) => {
+      a.blocks = clone(e.blocks).map(b => normalizeBlock({ ...b, id: uid() })).filter(Boolean);
+      a.threadTitle = e.threadTitle || "";
+      a.manualBBCode = null;
+      setBase(a, e);
+      s.selectedId = null;
+    });
+    get().toast(msg || `Loaded the latest saved version of "${e.title}"`, { action: { label: "Undo", fn: () => get().undo() } });
+  },
+  // After new data arrives from the database: if the open thread was saved again on another computer,
+  // show that version (when nothing was changed here) or offer it (when you have unsaved changes).
+  reconcileOpenThread: () => {
+    const acc = activeAcc(get());
+    const e = acc.currentLibId && get().data.library.find(x => x.id === acc.currentLibId);
+    const b = canvasBase(acc);
+    if (!e || !b || ms(e.updatedAt) <= ms(b.at)) return;
+    if (sameThreadContent(canvasOf(acc), e)) { set(s => { setBase(activeAcc(s), e); }); return; }
+    if (canvasClean(acc)) { get().loadLatestSaved(`"${e.title}" was updated on another computer. Showing the latest version`); return; }
+    if (b.warnedAt === e.updatedAt) return; // already told you about this version
+    set(s => { const x = canvasBase(activeAcc(s)); if (x) x.warnedAt = e.updatedAt; });
+    get().toast(`"${e.title}" was saved on another computer. You have unsaved changes here`, { err: true, ms: 15000, action: { label: "Load latest", fn: () => get().loadLatestSaved() } });
+  },
+  // Open a saved thread from its link (/thread/<id>). It waits for the database (up to 20 s) so it shows the
+  // latest saved version, not an older copy this browser kept from a previous visit.
   openThreadById: async id => {
     const find = () => get().data.library.find(e => e.id === id);
-    if (!find() && dbReady && !get().libLoaded) {
+    if (dbReady && !get().libLoaded) {
       await new Promise(done => {
-        const stop = useStore.subscribe(s => { if (s.libLoaded || s.data.library.some(e => e.id === id)) { stop(); done(); } });
+        const stop = useStore.subscribe(s => { if (s.libLoaded) { stop(); done(); } });
         setTimeout(() => { stop(); done(); }, 20000);
       });
     }
@@ -710,8 +796,12 @@ export const useStore = create(immer((set, get) => ({
       return false;
     }
     const acc = get().data.accounts.find(a => a.slot === e.accountSlot);
-    if (acc && acc.currentLibId === id) { // already open in its account: just show it
+    if (acc && acc.currentLibId === id) { // already open in its account
       if (acc.id !== get().data.activeAccountId) get().switchAccount(acc.id);
+      const a = activeAcc(get());
+      if (sameThreadContent(canvasOf(a), e)) { if (!baseIsLatest(a, e)) set(s => { setBase(activeAcc(s), e); }); }
+      else if (!baseIsLatest(a, e)) get().loadLatestSaved(`Showing the latest saved version of "${e.title}"`); // the canvas had an older copy
+      // otherwise: your own unsaved changes on the latest version stay on screen
       set(s => { s.view = "builder"; });
       return true;
     }

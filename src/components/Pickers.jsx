@@ -55,7 +55,7 @@ export function insertAtCaret(text) {
 
 // A small floating panel next to its button. It's drawn on top of the whole page (not inside the side panel
 // or the zoomed post), placed under the button, and kept fully on screen. Closes on outside click or Esc.
-function usePopover(width, maxHeight) {
+export function usePopover(width, maxHeight, onClose) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState(null);
   const wrap = useRef(null), pop = useRef(null);
@@ -74,10 +74,11 @@ function usePopover(width, maxHeight) {
     if (!open) return;
     const off = e => { if (!wrap.current?.contains(e.target) && !pop.current?.contains(e.target)) setOpen(false); };
     const esc = e => { if (e.key === "Escape") setOpen(false); };
+    const closing = () => onClose?.();
     const move = () => place();
     document.addEventListener("mousedown", off); document.addEventListener("keydown", esc);
     window.addEventListener("resize", move); window.addEventListener("scroll", move, true);
-    return () => { document.removeEventListener("mousedown", off); document.removeEventListener("keydown", esc); window.removeEventListener("resize", move); window.removeEventListener("scroll", move, true); };
+    return () => { closing(); document.removeEventListener("mousedown", off); document.removeEventListener("keydown", esc); window.removeEventListener("resize", move); window.removeEventListener("scroll", move, true); };
   }, [open]); // eslint-disable-line
   const render = (children, props = {}) => open && pos && createPortal(
     <div ref={pop} {...props} className={"pk-pop " + (props.className || "")} style={{ position: "fixed", width, ...pos }} onMouseDown={keep}>{children}</div>,
@@ -154,6 +155,43 @@ export function NamedColorsButton({ onPick, label = "🌈", title = "Highlight c
           {shown ? <><span className="pk-dot" style={{ background: shown[1] }} /><b>{shown[0]}</b><span className="pk-hex">{shown[1]}</span></> : <span className="pk-hex">Point at a colour to see its name</span>}
         </div>
       </>, { className: "pk-colors", role: "dialog", "aria-label": title })}
+    </span>
+  );
+}
+
+// Fonts BHW allows (its editor's font list). Each one is shown in its own style; hovering a font calls
+// onPreview(font) so the text can show it live; onPreview(null) when you move away or close.
+export function FontPicker({ fonts, value, onPick, onPreview, defaultLabel, label, title = "Font", className = "" }) {
+  const { open, setOpen, wrap, render } = usePopover(240, 360, () => onPreview?.(null));
+  const [hi, setHi] = useState(-1);
+  const opts = [...(defaultLabel ? [["", defaultLabel]] : []), ...fonts.map(f => [f, f])];
+  const show = i => { setHi(i); onPreview?.(i < 0 ? null : opts[i][0]); };
+  const pick = f => { onPreview?.(null); onPick(f); setOpen(false); };
+  const onKey = e => {
+    if (!open) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); show(Math.min(opts.length - 1, hi + 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); show(Math.max(0, hi - 1)); }
+    else if (e.key === "Enter" && hi >= 0) { e.preventDefault(); pick(opts[hi][0]); }
+  };
+  const cur = opts.find(([f]) => f === (value || ""));
+  return (
+    <span className={"pk-wrap font-pick " + className} ref={wrap} onClick={e => e.stopPropagation()}>
+      <button type="button" className="pk-btn font-btn" title={title} aria-label={title} aria-haspopup="listbox" aria-expanded={open}
+        onMouseDown={keep} onKeyDown={onKey} onClick={() => { setHi(-1); setOpen(o => !o); }}
+        style={{ fontFamily: value ? `"${value}"` : undefined }}>
+        {label || (cur ? cur[1] : value || "Font")} <span aria-hidden="true">▾</span>
+      </button>
+      {render(<div role="listbox" aria-label={title} onMouseLeave={() => show(-1)}>
+        <div className="pk-h" style={{ marginTop: 0 }}>Fonts BHW supports · hover to preview</div>
+        {opts.map(([f, l], i) => (
+          <button key={f || "default"} type="button" role="option" aria-selected={(value || "") === f}
+            className={"font-opt" + ((value || "") === f ? " on" : "") + (hi === i ? " hi" : "")}
+            style={{ fontFamily: f ? `"${f}"` : undefined }}
+            onMouseDown={keep} onMouseEnter={() => show(i)} onFocus={() => show(i)} onClick={() => pick(f)}>
+            <span>{l}</span>{(value || "") === f && <span aria-hidden="true">✓</span>}
+          </button>
+        ))}
+      </div>, { className: "pk-fonts" })}
     </span>
   );
 }
