@@ -1,6 +1,6 @@
 // Turn pasted XenForo BBCode into normal, editable sections (headings, text, images, tables, lists, spoilers, buttons…).
 // Anything it can't map cleanly (complex tables, media embeds, code) becomes a Custom BBCode section, so nothing is lost.
-import { createBlockData, normalizeBlock } from "./core.js";
+import { createBlockData, normalizeBlock, gradientStopsFromBB } from "./core.js";
 
 const OPEN_RE = /\[(CENTER|LEFT|RIGHT|INDENT|TABLE|SPOILER|QUOTE|LIST|CODE|IMG|HR|MEDIA|HEADING|ATTACH)((?:=|\s)[^\]]*)?\]/i;
 const INLINE_TAGS = ["B", "I", "U", "S", "COLOR", "SIZE", "FONT", "URL", "EMAIL", "ISPOILER", "ICODE"];
@@ -172,7 +172,7 @@ function textBlocks(text, align, ctx) {
     if (oneLine && plain.length <= 90 && (size >= 5 || (wholeBold && plain.length <= 60 && !/[.,;]$/.test(plain) && (size >= 4 || plain.length <= 45)))) {
       flush();
       const gradient = colorCount(unit) >= 4;
-      out.push(createBlockData("heading", { kicker, title: plain, subtitle: "", size: size >= 7 ? "7" : size === 6 ? "6" : "5", align, gradient, color: gradient ? "" : (firstHex(unit) || "primary") }));
+      out.push(createBlockData("heading", { kicker, title: plain, subtitle: "", size: size >= 7 ? "7" : size === 6 ? "6" : "5", align, gradient, color: gradient ? "" : (firstHex(unit) || "primary"), gradientColors: gradient ? gradientStopsFromBB(unit) : [] }));
       kicker = "";
       continue;
     }
@@ -204,7 +204,15 @@ function parse(src, align = "LEFT", ctx = { depth: 0 }) {
       case "CENTER": case "LEFT": case "RIGHT": out.push(...parse(inner, tag, sub)); break;
       case "INDENT": out.push(...parse(inner, align, sub)); break;
       case "IMG": { const b = imageBlock(attr, inner, align, namedAttr(attr, "link")); if (b) out.push(b); break; }
-      case "SPOILER": out.push(createBlockData("spoiler", { title: attrValue(attr) || "Details", content: inner.trim() })); break;
+      case "SPOILER": {
+        // a spoiler inside [CENTER]/[RIGHT] keeps that position; a body wrapped in one align tag keeps that too
+        let body = inner.trim(), textAlign = "";
+        const w = body.match(/^\[(LEFT|CENTER|RIGHT)\]([\s\S]*)\[\/\1\]$/i);
+        if (w && !/\[\/?(LEFT|CENTER|RIGHT)\]/i.test(w[2])) { textAlign = w[1].toUpperCase(); body = w[2].trim(); }
+        const pos = align === "CENTER" || align === "RIGHT" ? align : "LEFT";
+        out.push(createBlockData("spoiler", { title: attrValue(attr) || "Details", align: pos, textAlign: textAlign === pos ? "" : textAlign, ...spoilerParts(body) }));
+        break;
+      }
       case "QUOTE": {
         if (OPEN_RE.test(inner.replace(/\[\/?(CENTER|LEFT|RIGHT)\]/gi, ""))) { out.push(custom("Quote", raw)); break; }
         const p = unwrapParagraph(inner.replace(/\[\/?(CENTER|LEFT|RIGHT)\]/gi, "").trim());
@@ -231,6 +239,25 @@ function parse(src, align = "LEFT", ctx = { depth: 0 }) {
 }
 
 // Main entry: BBCode text -> array of editable section objects
+// A pasted spoiler: plain image lines at the end (or the start) become its image list, so they can be
+// edited like gallery images; the rest stays as its text. Images inside sentences or links stay in the text.
+const IMG_LINE = /^\s*(?:\[(CENTER|LEFT|RIGHT)\]\s*)?\[IMG(?:=[^\]]*)?(?:\s[^\]]*)?\]\s*(https?:\/\/[^\s\[\]]+)\s*\[\/IMG\]\s*(?:\[\/(?:CENTER|LEFT|RIGHT)\])?\s*$/i;
+export function spoilerParts(inner) {
+  const lines = String(inner || "").split(/\r?\n/);
+  const isImg = l => IMG_LINE.test(l), blank = l => !l.trim();
+  const take = (from, step) => {
+    const urls = []; let i = from;
+    while (i >= 0 && i < lines.length && (isImg(lines[i]) || blank(lines[i]))) { if (isImg(lines[i])) urls.push(lines[i].match(IMG_LINE)[2]); i += step; }
+    return { urls: step < 0 ? urls.reverse() : urls, stop: i };
+  };
+  const item = url => ({ localData: "", url, attachId: "", useAttach: false, caption: "" });
+  let end = take(lines.length - 1, -1);
+  if (end.urls.length) return { content: lines.slice(0, end.stop + 1).join("\n").trim(), items: end.urls.map(item), imagePos: "below" };
+  const start = take(0, 1);
+  if (start.urls.length) return { content: lines.slice(start.stop).join("\n").trim(), items: start.urls.map(item), imagePos: "above" };
+  return { content: String(inner || "").trim() };
+}
+
 export function bbcodeToBlocks(bb) {
   let src = String(bb || "").replace(/\r\n?/g, "\n").replace(/​/g, "");
   if (!src.trim()) return [];

@@ -1,7 +1,9 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import RichText from "./RichText.jsx";
 import { readAndCompressImage, imgSrcFor, imgStatus, isHex, fixHex, widthPx } from "../lib/core.js";
 import { storageReady, storageKeyProblem } from "../lib/supabase.js";
+import { NamedColorsButton } from "./Pickers.jsx";
+import CropTool from "./CropTool.jsx";
 
 export const Field = ({ label, right, children }) => (
   <div className="f-group">
@@ -91,6 +93,7 @@ export function ColorToken({ value, onChange, theme, allowNone }) {
           style={c ? { background: c } : undefined} onClick={() => onChange(v)} />
       ))}
       <input type="color" title="Custom color" value={isHex(value) ? fixHex(value) : "#ffffff"} onChange={e => onChange(e.target.value.toUpperCase())} />
+      <NamedColorsButton onPick={onChange} title="Highlight colours" value={isHex(value) ? fixHex(value) : ""} />
     </div>
   );
 }
@@ -131,6 +134,7 @@ export function StatusBadge({ item }) {
 // Upload / URL / BHW attachment for one image. onPatch(fn) receives the item draft.
 export function ImageSource({ item, onPatch }) {
   const src = imgSrcFor(item);
+  const [cropping, setCropping] = useState(false);
   const onFile = async e => {
     const f = e.target.files?.[0];
     e.target.value = "";
@@ -145,6 +149,7 @@ export function ImageSource({ item, onPatch }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 5, flex: 1 }}>
           <div className="f-inline">
             <label className="btn btn-xs file-btn">⬆ Upload<input type="file" accept="image/*" onChange={onFile} /></label>
+            {src && !item.useAttach && <button className="btn btn-xs" title="Crop this image" onClick={() => setCropping(true)}>✂ Crop</button>}
             <button className="btn btn-xs btn-danger" onClick={() => onPatch(it => { it.localData = ""; it.url = ""; it.attachId = ""; it.useAttach = false; }, false)}>Remove</button>
             <StatusBadge item={item} />
           </div>
@@ -152,6 +157,8 @@ export function ImageSource({ item, onPatch }) {
       </div>
       <input type="text" className="inp" placeholder="Image URL (imgur, BHW, Supabase, Drive…)" value={item.url || ""}
         onChange={e => { const v = e.target.value.trim(); onPatch(it => { it.url = v; }); }} />
+      {cropping && <CropTool src={item.localData || src} onClose={() => setCropping(false)}
+        onDone={data => { onPatch(it => { it.localData = data; it.url = ""; delete it.gen; }, false); setCropping(false); }} />}
       <div className="f-inline">
         <input type="text" className="inp" style={{ width: 130 }} placeholder="BHW attachment ID" value={item.attachId || ""}
           onChange={e => { const v = e.target.value.replace(/\D/g, ""); onPatch(it => { it.attachId = v; if (v) it.useAttach = true; }); }} />

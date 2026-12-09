@@ -71,7 +71,8 @@ export function createBlockData(type, overrides = {}) {
   const base = { id: uid(), type };
   switch (type) {
     case "heading":
-      return { ...base, kicker: "SECTION", title: "Your Headline Here", subtitle: "", font: "", size: "7", align: "CENTER", gradient: null, color: "primary", ...overrides };
+      // gradientColors: your own gradient (start, middle, end); empty = the account's colours
+      return { ...base, kicker: "SECTION", title: "Your Headline Here", subtitle: "", font: "", size: "7", align: "CENTER", gradient: null, color: "primary", gradientColors: [], symbolColor: "", ...overrides };
     case "paragraph":
       return { ...base, text: "Write your paragraph copy here. You can use [B]bold[/B], [I]italic[/I] and [URL='https://example.com']links[/URL].", font: "", size: "", align: "LEFT", bold: false, italic: false, color: "", ...overrides };
     case "image":
@@ -100,13 +101,15 @@ export function createBlockData(type, overrides = {}) {
     case "cta":
       return { ...base, label: "ORDER NOW", url: "", style: "", subtext: "Reach out via BHW PM or Telegram", ...overrides };
     case "spoiler":
-      return { ...base, title: "Click to open details", content: "Put FAQ answers, policies, or extra details here.", imageUrl: "", ...overrides };
+      // items: images shown inside the spoiler (like a gallery); imagePos: above or below the text
+      // align: where the spoiler button sits; textAlign: the text inside ("" = same as the button)
+      return { ...base, title: "Click to open details", content: "Put FAQ answers, policies, or extra details here.", items: [], imagePos: "below", imageUrl: "", align: "LEFT", textAlign: "", ...overrides };
     case "quote":
       return { ...base, text: "Highlight a key message or summary inside a native BHW quote box.", author: "", align: "CENTER", ...overrides };
     case "spacer":
       return { ...base, lines: 2, ...overrides };
     case "faq":
-      return { ...base, title: "Frequently Asked Questions", layout: "spoilers", items: [{ q: "How do I order?", a: "Send us a message with the package you want." }], ...overrides };
+      return { ...base, title: "Frequently Asked Questions", layout: "spoilers", align: "LEFT", textAlign: "", items: [{ q: "How do I order?", a: "Send us a message with the package you want." }], ...overrides };
     case "custom":
       return { ...base, name: "Custom section", bbcode: "[CENTER][B]Your custom BBCode[/B][/CENTER]", ...overrides };
     default:
@@ -122,6 +125,16 @@ export function normalizeBlock(raw) {
   const merged = { ...b, ...raw, type, id: raw.id || b.id };
   delete merged.open;
   if (type === "gallery") merged.items = Array.isArray(merged.items) ? merged.items.map(it => ({ localData: "", url: "", attachId: "", useAttach: false, caption: "", ...it })) : [];
+  if (type === "heading") merged.gradientColors = (Array.isArray(merged.gradientColors) ? merged.gradientColors : []).filter(c => ["primary", "secondary", "accent"].includes(c) || isHex(c)).slice(0, 3);
+  if (type === "spoiler") {
+    merged.items = Array.isArray(merged.items) ? merged.items.map(it => ({ localData: "", url: "", attachId: "", useAttach: false, caption: "", ...it })) : [];
+    if (String(merged.imageUrl || "").trim()) { merged.items.push({ localData: "", url: merged.imageUrl.trim(), attachId: "", useAttach: false, caption: "" }); merged.imageUrl = ""; } // older single "Image URL inside"
+    if (merged.imagePos !== "above") merged.imagePos = "below";
+  }
+  if (type === "spoiler" || type === "faq") {
+    if (!["LEFT", "CENTER", "RIGHT"].includes(merged.align)) merged.align = "LEFT";
+    if (!["", "LEFT", "CENTER", "RIGHT"].includes(merged.textAlign)) merged.textAlign = "";
+  }
   if (type === "pricing") merged.tiers = Array.isArray(merged.tiers) ? merged.tiers.map(t => ({ name: "", price: "", details: "", ctaText: "", ctaUrl: "", featured: false, ...t })) : [];
   if (type === "faq") merged.items = Array.isArray(merged.items) ? merged.items.map(it => ({ q: String(it?.q ?? ""), a: String(it?.a ?? "") })) : [];
   if (type === "image" && merged.gen && typeof merged.gen !== "object") delete merged.gen;
@@ -299,16 +312,72 @@ export function uiAccentLight(hex) { let h = hex; let guard = 0; while (luminanc
 
 export function uiAccentFor(hex) { let h = hex; let guard = 0; while (luminance(h) < 0.42 && guard++ < 6) h = lerpHex(h, "#FFFFFF", 0.22); return h; }
 
-export function gradientBB(text, colors) {
-  const chars = [...text];
-  const count = chars.filter(c => c.trim()).length;
+// The three colours of a heading's gradient: your own if set (2 or 3), otherwise the account's
+export function headingGradient(b, t) {
+  const own = (b?.gradientColors || []).map(c => resolveColor(c, t)).filter(Boolean);
+  if (own.length >= 3) return own.slice(0, 3);
+  if (own.length === 2) return [own[0], lerpHex(own[0], own[1], 0.5), own[1]];
+  return [t.primary, t.secondary, t.accent];
+}
+
+// The colours of pasted letter-by-letter gradient text: start, middle and end
+export function gradientStopsFromBB(bb) {
+  const hexes = [...String(bb || "").matchAll(/\[COLOR=["']?(#[0-9a-f]{3}(?:[0-9a-f]{3})?)["']?\]/gi)].map(m => fixHex(m[1]));
+  if (hexes.length < 2) return [];
+  return [hexes[0], hexes[Math.floor((hexes.length - 1) / 2)], hexes[hexes.length - 1]];
+}
+
+// A spoiler (or a run of spoilers) placed left / center / right. Wrapping it in [CENTER] or [RIGHT] moves
+// the button; the text inside follows unless textAlign says otherwise.
+export function alignSpoiler(spoilerBB, align) {
+  return align && align !== "LEFT" ? `[${align}]${spoilerBB}[/${align}]` : spoilerBB;
+}
+export function spoilerBody(body, align, textAlign) {
+  const inside = textAlign || align || "LEFT";
+  const outer = align || "LEFT";
+  return inside !== outer && body ? `[${inside}]${body}[/${inside}]` : body;
+}
+
+// Split text into what people see as single characters (an emoji with its markers counts as one)
+export function graphemes(text) {
+  const str = String(text ?? "");
+  if (typeof Intl !== "undefined" && Intl.Segmenter) return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(str)].map(x => x.segment);
+  return [...str];
+}
+// a full-colour emoji (draws in its own colours; text colour doesn't change it)
+export function isColorEmoji(g) {
+  return /\p{Extended_Pictographic}/u.test(g) && (/\uFE0F|\u20E3/.test(g) || /\p{Emoji_Presentation}/u.test(g));
+}
+// a plain symbol like ★ ✦ ➜ ♔ that takes the text colour
+export function isSymbolChar(g) {
+  return !isColorEmoji(g) && /[\p{So}\u2190-\u21FF\u27F0-\u27FF\u2900-\u297F\u2B00-\u2BFF]/u.test(g);
+}
+
+// Letter-by-letter gradient. Colour emoji are left alone (they keep their own colours); plain symbols use
+// symbolColor when given, otherwise they're part of the gradient.
+export function gradientBB(text, colors, symbolColor = "") {
+  const chars = graphemes(text);
+  const inGradient = ch => ch.trim() && !isColorEmoji(ch) && !(symbolColor && isSymbolChar(ch));
+  const count = chars.filter(inGradient).length;
   let i = 0;
   return chars.map(ch => {
-    if (!ch.trim()) return ch;
+    if (!ch.trim() || isColorEmoji(ch)) return ch;
+    if (symbolColor && isSymbolChar(ch)) return `[COLOR=${symbolColor}]${ch}[/COLOR]`;
     const t = count <= 1 ? 0 : i++ / (count - 1);
     const hex = t <= 0.5 ? lerpHex(colors[0], colors[1], t * 2) : lerpHex(colors[1], colors[2], (t - 0.5) * 2);
     return `[COLOR=${hex}]${ch}[/COLOR]`;
   }).join("");
+}
+
+// One colour for the text, another for plain symbols (★ ✦ ➜ …); colour emoji keep their own colours
+export function solidWithSymbols(text, color, symbolColor) {
+  if (!symbolColor || symbolColor === color) return `[COLOR=${color}]${text}[/COLOR]`;
+  const runs = [];
+  for (const ch of graphemes(text)) {
+    const c = isSymbolChar(ch) ? symbolColor : color;
+    if (runs.length && runs[runs.length - 1].c === c) runs[runs.length - 1].t += ch; else runs.push({ c, t: ch });
+  }
+  return runs.map(r => `[COLOR=${r.c}]${r.t}[/COLOR]`).join("");
 }
 
 export async function analyzeImagesForPalette(srcs) {
@@ -506,7 +575,8 @@ export function compileBlock(b, ctx) {
       const lines = [];
       if (b.kicker?.trim()) lines.push(`[FONT=Courier New][SIZE=2][COLOR=${MUTED}]✦  ${b.kicker.trim().toUpperCase()}  ✦[/COLOR][/SIZE][/FONT]`);
       if (b.title?.trim()) {
-        const main = grad ? gradientBB(b.title.trim(), [t.primary, t.secondary, t.accent]) : `[COLOR=${col}]${b.title.trim()}[/COLOR]`;
+        const sym = resolveColor(b.symbolColor, t);
+        const main = grad ? gradientBB(b.title.trim(), headingGradient(b, t), sym) : solidWithSymbols(b.title.trim(), col, sym);
         lines.push(`[FONT=${hf}][SIZE=${b.size || "7"}][B]${main}[/B][/SIZE][/FONT]`);
       }
       if (b.subtitle?.trim()) lines.push(`[FONT=${hf}][SIZE=4][I][COLOR=${t.secondary}]${b.subtitle.trim()}[/COLOR][/I][/SIZE][/FONT]`);
@@ -716,8 +786,13 @@ export function compileBlock(b, ctx) {
     }
 
     case "spoiler": {
-      const img = b.imageUrl?.trim() ? `\n[CENTER][IMG]${normalizeImageUrl(b.imageUrl)}[/IMG][/CENTER]` : "";
-      return `[SPOILER="${bbAttr(b.title || "Details")}"]\n${b.content || ""}${img}\n[/SPOILER]`;
+      const items = (b.items || []).filter(it => imgStatus(it) !== "empty" || ctx.preview);
+      const legacy = b.imageUrl?.trim() ? [`[CENTER][IMG]${normalizeImageUrl(b.imageUrl)}[/IMG][/CENTER]`] : [];
+      const cap = it => it.caption?.trim() ? `\n[FONT=Courier New][SIZE=2][COLOR=${MUTED}]${it.caption.trim()}[/COLOR][/SIZE][/FONT]` : "";
+      const imgs = [...items.map((it, i) => `[CENTER]${imageTag(it, null, ctx, "Image " + (i + 1))}${cap(it)}[/CENTER]`), ...legacy].join("\n\n");
+      const text = (b.content || "").trim();
+      const body = [b.imagePos === "above" ? imgs : text, b.imagePos === "above" ? text : imgs].filter(Boolean).join("\n\n");
+      return alignSpoiler(`[SPOILER="${bbAttr(b.title || "Details")}"]\n${spoilerBody(body, b.align, b.textAlign)}\n[/SPOILER]`, b.align);
     }
 
     case "quote": {
@@ -738,7 +813,7 @@ export function compileBlock(b, ctx) {
       if (b.layout === "list") {
         return head + items.map(it => `[FONT=${bf}][SIZE=3][B][COLOR=${t.primary}]Q:[/COLOR] ${it.q.trim()}[/B]\n[COLOR=${t.accent}]A:[/COLOR] ${(it.a || "").trim()}[/SIZE][/FONT]`).join("\n\n");
       }
-      return head + items.map(it => `[SPOILER="${bbAttr(it.q.trim())}"]\n${(it.a || "").trim()}\n[/SPOILER]`).join("\n");
+      return head + alignSpoiler(items.map(it => `[SPOILER="${bbAttr(it.q.trim())}"]\n${spoilerBody((it.a || "").trim(), b.align, b.textAlign)}\n[/SPOILER]`).join("\n"), b.align);
     }
 
     case "custom":
@@ -807,7 +882,7 @@ export function renderBBCode(raw) {
     if (!src) return keep(`<span class="img-broken">⚠ Invalid image URL</span>`);
     const wm = attrs.match(/width=(?:&quot;|')?(\d+(?:px|%)?)/i);
     const st = wm ? ` style="width:${/\d$/.test(wm[1]) ? wm[1] + "px" : wm[1]};"` : "";
-    return keep(`<img src="${src}"${st} referrerpolicy="no-referrer" alt="" onerror="this.outerHTML='<span class=&quot;img-broken&quot;>⚠ Image could not load (check the URL)</span>'" />`);
+    return keep(`<img src="${src}"${st} referrerpolicy="no-referrer" alt="" onerror="this.outerHTML='&lt;span class=&quot;img-broken&quot;&gt;⚠ Image could not load (check the URL)&lt;/span&gt;'" />`);
   });
 
   html = html.replace(/\[URL=([^\]]*)\]([\s\S]*?)\[\/URL\]/gi, (_, u, t) => `<a href="${safeHref(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`);
@@ -864,7 +939,37 @@ export function renderBBCode(raw) {
   html = html.replace(/<br>(<(?:div|table|blockquote|ul|ol|hr))/gi, "$1");
 
   html = html.replace(/%%ST_(\d+)%%/g, (_, i) => stash[+i]);
-  return html;
+  return emojiToImages(html);
+}
+
+// BHW (XenForo) shows emoji as JoyPixels images, 1.467× the text size. The preview does the same so it
+// looks like the real post. File names: code points in hex, without the U+FE0F marker (keycaps keep 20E3).
+export const JOYPIXELS_BASE = "https://cdn.jsdelivr.net/gh/joypixels/emoji-assets@master/png/64/";
+export function joypixelsUrl(g) {
+  const cps = [...String(g)].map(c => c.codePointAt(0)).filter(cp => cp !== 0xfe0f);
+  return JOYPIXELS_BASE + cps.map(cp => cp.toString(16).padStart(4, "0")).join("-") + ".png";
+}
+export function isEmojiGrapheme(g) {
+  return /\p{Extended_Pictographic}/u.test(g) || /\u20E3/.test(g);
+}
+const emojiImg = g => `<img class="bb-emoji" src="${joypixelsUrl(g)}" alt="${g}" draggable="false" onerror="this.replaceWith(this.alt)">`;
+// swap emoji in the text (not inside tags, code or preformatted blocks) for BHW-style images
+export function emojiToImages(html) {
+  if (!/[\u00a9\u00ae\u2000-\u3300\ud83c-\ud83e]/.test(html)) return html;
+  let skip = 0;
+  const divs = []; // which open <div>s are code blocks
+  // a tag ends at the first ">" that isn't inside a quoted attribute
+  return html.split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/).map(part => {
+    if (part.startsWith("<")) {
+      if (/^<(pre|code|textarea)\b/i.test(part)) skip++;
+      else if (/^<\/(pre|code|textarea)>/i.test(part)) skip = Math.max(0, skip - 1);
+      else if (/^<div\b/i.test(part)) { const code = /class="bbCode"/.test(part); divs.push(code); if (code) skip++; }
+      else if (/^<\/div>/i.test(part) && divs.pop()) skip = Math.max(0, skip - 1);
+      return part;
+    }
+    if (skip || !part) return part;
+    return graphemes(part).map(g => isEmojiGrapheme(g) ? emojiImg(g) : g).join("");
+  }).join("");
 }
 
 export const SUPA_SQL = `-- BHW Thread Builder — run once in Supabase → SQL Editor
@@ -1221,7 +1326,7 @@ export function blockSummary(b, acc) {
     case "cta": return strip(b.label);
     case "divider": return DIVIDER_STYLES[b.style || acc?.style?.divider] || "Divider";
     case "spacer": return `${b.lines} line(s)`;
-    case "spoiler": return strip(b.title);
+    case "spoiler": return strip(b.title) + (b.items?.length ? ` · ${b.items.length} image(s)` : "");
     case "quote": return strip(b.text);
     case "faq": return `${b.items.length} question(s)`;
     case "custom": return b.name || strip(b.bbcode);

@@ -115,3 +115,66 @@ describe("BBCode import -> editable sections", () => {
     expect(bbcodeToBlocks(out)[0]).toMatchObject({ type: "comparison", headers: t.headers, rows: t.rows }); // stable round trip
   });
 });
+
+describe("spoilers with images", () => {
+  it("moves image lines into the spoiler's image list", async () => {
+    const { bbcodeToBlocks } = await import("../src/lib/bbimport.js");
+    const [sp] = bbcodeToBlocks('[SPOILER="Proof"]\nOur results:\n[CENTER][IMG]https://i.imgur.com/a.png[/IMG][/CENTER]\n\n[IMG]https://i.imgur.com/b.png[/IMG]\n[/SPOILER]');
+    expect(sp.type).toBe("spoiler");
+    expect(sp.content).toBe("Our results:");
+    expect(sp.items.map(i => i.url)).toEqual(["https://i.imgur.com/a.png", "https://i.imgur.com/b.png"]);
+    expect(sp.imagePos).toBe("below");
+  });
+  it("keeps images that sit inside the text", async () => {
+    const { spoilerParts } = await import("../src/lib/bbimport.js");
+    const p = spoilerParts("Before [IMG]https://x.com/a.png[/IMG] after\nmore text");
+    expect(p.items).toBeUndefined();
+    const top = spoilerParts("[IMG]https://x.com/a.png[/IMG]\nText after");
+    expect(top.imagePos).toBe("above");
+    expect(top.content).toBe("Text after");
+  });
+});
+
+describe("pasted gradient headings", () => {
+  it("keeps the pasted gradient's own colours", async () => {
+    const { bbcodeToBlocks } = await import("../src/lib/bbimport.js");
+    const { compileBlock, makeCtx, freshState, gradientBB } = await import("../src/lib/core.js");
+    const src = `[CENTER][SIZE=7][B]${gradientBB("Telegram Ads Accounts", ["#FF0000", "#00FF00", "#0000FF"])}[/B][/SIZE][/CENTER]`;
+    const [h] = bbcodeToBlocks(src);
+    expect(h.type).toBe("heading");
+    expect(h.gradient).toBe(true);
+    expect(h.gradientColors).toEqual(["#FF0000", h.gradientColors[1], "#0000FF"]);
+    const out = compileBlock(h, makeCtx(freshState().accounts[0], false));
+    expect(out).toContain("[COLOR=#FF0000]T[/COLOR]");
+    expect(out).toContain("[COLOR=#0000FF]s[/COLOR]");
+  });
+  it("uses your chosen colours, or the account's when none are set", async () => {
+    const { headingGradient, freshState } = await import("../src/lib/core.js");
+    const t = freshState().accounts[0].theme;
+    expect(headingGradient({ gradientColors: [] }, t)).toEqual([t.primary, t.secondary, t.accent]);
+    expect(headingGradient({ gradientColors: ["#000000", "#FFFFFF"] }, t)).toHaveLength(3);
+    expect(headingGradient({ gradientColors: ["accent", "#123456", "primary"] }, t)).toEqual([t.accent, "#123456", t.primary]);
+  });
+});
+
+describe("spoiler position", () => {
+  it("wraps the spoiler to move its button, and keeps the inside text where you set it", async () => {
+    const { normalizeBlock, compileBlock, makeCtx, freshState } = await import("../src/lib/core.js");
+    const ctx = makeCtx(freshState().accounts[0], false);
+    const sp = extra => compileBlock(normalizeBlock({ id: "s", type: "spoiler", title: "FAQ", content: "Answer text", ...extra }), ctx);
+    expect(sp({})).toBe('[SPOILER="FAQ"]\nAnswer text\n[/SPOILER]');
+    expect(sp({ align: "CENTER" })).toBe('[CENTER][SPOILER="FAQ"]\nAnswer text\n[/SPOILER][/CENTER]');
+    expect(sp({ align: "CENTER", textAlign: "LEFT" })).toBe('[CENTER][SPOILER="FAQ"]\n[LEFT]Answer text[/LEFT]\n[/SPOILER][/CENTER]');
+    expect(sp({ align: "RIGHT", textAlign: "RIGHT" })).toBe('[RIGHT][SPOILER="FAQ"]\nAnswer text\n[/SPOILER][/RIGHT]');
+    expect(sp({ align: "LEFT", textAlign: "CENTER" })).toBe('[SPOILER="FAQ"]\n[CENTER]Answer text[/CENTER]\n[/SPOILER]');
+    const faq = compileBlock(normalizeBlock({ id: "f", type: "faq", title: "", layout: "spoilers", align: "CENTER", items: [{ q: "Q1", a: "A1" }, { q: "Q2", a: "A2" }] }), ctx);
+    expect(faq).toBe('[CENTER][SPOILER="Q1"]\nA1\n[/SPOILER]\n[SPOILER="Q2"]\nA2\n[/SPOILER][/CENTER]');
+  });
+  it("reads the position back from pasted BBCode", async () => {
+    const { bbcodeToBlocks } = await import("../src/lib/bbimport.js");
+    const [a] = bbcodeToBlocks('[CENTER][SPOILER="FAQ"][LEFT]Answer text[/LEFT][/SPOILER][/CENTER]');
+    expect([a.type, a.align, a.textAlign, a.content]).toEqual(["spoiler", "CENTER", "LEFT", "Answer text"]);
+    const [b] = bbcodeToBlocks('[RIGHT][SPOILER="X"]Hi[/SPOILER][/RIGHT]');
+    expect([b.align, b.textAlign]).toEqual(["RIGHT", ""]);
+  });
+});

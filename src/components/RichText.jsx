@@ -1,3 +1,4 @@
+import { EmojiButton, NamedColorsButton, snapIntoText } from "./Pickers.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../store.js";
 import { bbToHtml, htmlToBB, canEditVisually } from "../lib/richtext.js";
@@ -56,6 +57,8 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
     }
     if (!sel.isCollapsed) return;
     let n = sel.anchorNode;
+    // the cursor can sit on the editor box itself (e.g. after clicking its edge): use the line next to it
+    if (n === ed.current) n = ed.current.childNodes[Math.min(sel.anchorOffset, ed.current.childNodes.length - 1)] || ed.current.lastChild;
     while (n && n.parentNode !== ed.current) n = n.parentNode;
     if (!n) return;
     const r = document.createRange();
@@ -127,6 +130,7 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
           <span className="rt-sep" />
           {colors.map(c => <button key={c} type="button" className="rt-swatch" title={`Colour ${c}`} style={{ background: c }} onMouseDown={keep} onClick={() => cmd("foreColor", c)} />)}
           <label className="rt-custom" title="Any colour" onMouseDown={remember}>🎨<input type="color" onChange={e => cmd("foreColor", e.target.value.toUpperCase())} /></label>
+          <NamedColorsButton onPick={c => cmd("foreColor", c)} />
           <span className="rt-sep" />
           <select title="Text size" value="" onMouseDown={remember} onChange={e => { if (e.target.value) cmd("fontSize", e.target.value); }}>
             {SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -141,7 +145,15 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
           <span className="rt-sep" />
           <button type="button" title="Link" onMouseDown={keep} onClick={() => { remember(); const u = prompt("Link URL (leave empty to remove the link)", "https://"); if (u === null) return; if (savedRange.current) { const s = window.getSelection(); s.removeAllRanges(); s.addRange(savedRange.current); } cmd(u.trim() && u.trim() !== "https://" ? "createLink" : "unlink", u.trim()); }}>🔗</button>
           <button type="button" title="Clear formatting" onMouseDown={keep} onClick={() => { cmd("removeFormat"); cmd("unlink"); }}>⌫</button>
-        </> : <span className="hint">BBCode</span>}
+          <span className="rt-sep" />
+          <EmojiButton onPick={em => {
+            ed.current.focus();
+            const s = window.getSelection();
+            const r = s.rangeCount && ed.current.contains(s.anchorNode) ? s.getRangeAt(0) : savedRange.current;
+            if (r) { s.removeAllRanges(); s.addRange(snapIntoText(r)); }
+            document.execCommand("insertText", false, em); emit(); remember();
+          }} />
+        </> : <><span className="hint">BBCode</span><EmojiButton /></>}
         {!inline && <><span style={{ flex: 1 }} />
         <div className="seg rt-mode">
           <button type="button" className={mode === "visual" ? "on" : ""} disabled={!visualOk} title={visualOk ? "Edit as formatted text" : "This text has images, tables or spoilers: edit it as BBCode"}

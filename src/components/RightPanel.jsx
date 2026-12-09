@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useStore, activeAcc, imageRefs } from "../store.js";
 import {
   BLOCK_DEFS, BLOCK_LABEL, XF_FONTS, DIVIDER_STYLES, CTA_STYLES, TONES,
-  compileBlock, makeCtx, createBlockData, readAndCompressImage, imgStatus, clone
+  compileBlock, makeCtx, createBlockData, readAndCompressImage, imgStatus, clone, headingGradient
 } from "../lib/core.js";
 import {
   Field, Row, TextInput, TextArea, Select, Seg, Check, Range, ColorToken, ListEditor,
@@ -55,10 +55,13 @@ function BlockForm({ b, acc }) {
         <Field label="Small label above (kicker)"><TextInput value={b.kicker} onChange={set("kicker")} placeholder="e.g. BHW MARKETPLACE" /></Field>
         <Field label="Headline"><TextInput value={b.title} onChange={set("title")} primary /></Field>
         <Field label="Subtitle"><TextInput value={b.subtitle} onChange={set("subtitle")} /></Field>
-      </>;
-      more = <>
         <Field label="Color style"><Seg value={b.gradient} onChange={setNow("gradient")} options={[[null, "Account"], [true, "Gradient"], [false, "Solid"]]} /></Field>
         {(b.gradient === false || (b.gradient === null && !acc.style.gradient)) && <Field label="Solid color"><ColorToken value={b.color} onChange={setNow("color")} theme={theme} /></Field>}
+        {(b.gradient === true || (b.gradient === null && acc.style.gradient)) && <GradientColors b={b} up={up} theme={theme} />}
+        <Field label="Symbol colour (★ ✦ ➜ …)"><ColorToken value={b.symbolColor || ""} onChange={setNow("symbolColor")} theme={theme} allowNone /></Field>
+        <div className="hint" style={{ marginTop: -6 }}>Plain symbols take the heading colour unless you pick one here. Colour emoji (⚡ ✈️ ❤️) always keep their own colours.</div>
+      </>;
+      more = <>
         <Range label="Size" value={Number(b.size)} min={4} max={7} format={v => `Size ${v}`} onChange={v => up(d => { d.size = String(v); })} />
         <Row><Field label="Font"><Select value={b.font} onChange={setNow("font")} options={FONT_OPTS} /></Field><Field label="Align"><Select value={b.align} onChange={setNow("align")} options={ALIGN} /></Field></Row>
       </>;
@@ -90,30 +93,13 @@ function BlockForm({ b, acc }) {
       </>;
       break;
     case "gallery": {
-      const addFiles = async e => {
-        const files = [...e.target.files]; e.target.value = "";
-        const items = [];
-        for (const f of files) items.push({ localData: await readAndCompressImage(f), url: "", attachId: "", useAttach: false, caption: "" });
-        up(d => { d.items.push(...items); }, false);
-      };
       main = <>
         <Field label="Title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
         <Row>
           <Field label="Layout"><Select value={b.layout} onChange={setNow("layout")} options={[["2col", "2 columns"], ["3col", "3 columns"], ["stack", "Stacked full width"], ["spoiler", "Inside a spoiler"]]} /></Field>
           <Range label="Thumb width" value={b.thumbWidth} min={120} max={420} step={10} format={v => `${v}px`} onChange={set("thumbWidth")} />
         </Row>
-        <div className="f-sec">Images ({b.items.length})</div>
-        {b.items.map((it, i) => (
-          <SubCard key={i} title={`Image ${i + 1}`} onUp={() => up(d => swap(d.items, i, i - 1), false)} onDown={() => up(d => swap(d.items, i, i + 1), false)} onDel={() => up(d => { d.items.splice(i, 1); }, false)}>
-            <ImageSource item={it} onPatch={(fn, co) => up(d => fn(d.items[i]), co)} />
-            <TextInput className="inp" value={it.caption} placeholder="Caption (optional)" onChange={v => up(d => { d.items[i].caption = v; })} />
-          </SubCard>
-        ))}
-        <div className="f-inline">
-          <label className="btn btn-sm file-btn">⬆ Upload images<input type="file" accept="image/*" multiple onChange={addFiles} /></label>
-          <button className="btn btn-sm" onClick={() => { const u = prompt("Image URL"); if (u) up(d => { d.items.push({ localData: "", url: u.trim(), attachId: "", useAttach: false, caption: "" }); }, false); }}>＋ Add URL</button>
-          <button className="btn btn-sm" onClick={() => st().setLeftTab("images")}>📚 From library</button>
-        </div>
+        <ImageList b={b} up={up} />
       </>;
       break;
     }
@@ -196,9 +182,11 @@ function BlockForm({ b, acc }) {
     case "spoiler":
       main = <>
         <Field label="Spoiler title"><TextInput value={b.title} onChange={set("title")} primary /></Field>
+        <SpoilerAlign b={b} setNow={setNow} />
         <Field label="Hidden content"><TextArea value={b.content} onChange={set("content")} rows={8} fmt theme={theme} /></Field>
+        <ImageList b={b} up={up} label="Images inside the spoiler" />
+        {(b.items || []).length > 0 && <Field label="Images go"><Seg value={b.imagePos || "below"} onChange={setNow("imagePos")} options={[["above", "Above the text"], ["below", "Below the text"]]} /></Field>}
       </>;
-      more = <Field label="Image URL inside (optional)"><TextInput value={b.imageUrl} onChange={set("imageUrl")} /></Field>;
       break;
     case "quote":
       main = <>
@@ -218,6 +206,7 @@ function BlockForm({ b, acc }) {
         ))}
         <button className="btn btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => up(d => { d.items.push({ q: "", a: "" }); }, false)}>＋ Add question</button>
       </>;
+      main = <>{main}{b.layout !== "list" && <SpoilerAlign b={b} setNow={setNow} label="Spoiler buttons" />}</>;
       more = <Field label="Layout"><Seg value={b.layout} onChange={setNow("layout")} options={[["spoilers", "Click-to-open"], ["list", "Q & A list"]]} /></Field>;
       break;
     case "custom":
@@ -278,6 +267,64 @@ function Empty({ acc }) {
       <button className="btn btn-sm" onClick={() => st().openModal("branding")}>Edit branding</button>
     </div>
     {local > 0 && <div className="notice warn">{local} image(s) still need a hosted link before you post. Fix them in Export BBCode.</div>}
+  </>;
+}
+
+// Where a spoiler's button sits, and how the text inside is aligned
+function SpoilerAlign({ b, setNow, label = "Spoiler position" }) {
+  const POS = [["LEFT", "⯇ Left"], ["CENTER", "≡ Center"], ["RIGHT", "Right ⯈"]];
+  return <>
+    <Field label={label}><Seg value={b.align || "LEFT"} onChange={setNow("align")} options={POS} /></Field>
+    <Field label="Text inside"><Seg value={b.textAlign || ""} onChange={setNow("textAlign")} options={[["", "Same"], ["LEFT", "Left"], ["CENTER", "Center"], ["RIGHT", "Right"]]} /></Field>
+  </>;
+}
+
+// A gradient heading's colours: start, middle, end (empty = the account's colours)
+function GradientColors({ b, up, theme }) {
+  const own = b.gradientColors || [];
+  const cur = own.length >= 2 ? (own.length === 2 ? [own[0], "", own[1]] : own) : ["primary", "secondary", "accent"];
+  const stops = headingGradient(b, theme);
+  const setStop = (i, v) => up(d => {
+    const next = [...cur]; next[i] = v;
+    d.gradientColors = next[1] ? next : [next[0], next[2]];
+  }, false);
+  return <Field label="Gradient colours">
+    <div className="grad-preview" style={{ background: `linear-gradient(90deg, ${stops.join(", ")})` }} aria-hidden="true" />
+    {["Start", "Middle", "End"].map((l, i) => (
+      <div className="grad-row" key={l}><span className="hint">{l}</span><ColorToken value={cur[i]} onChange={v => setStop(i, v)} theme={theme} /></div>
+    ))}
+    <div className="f-inline">
+      <button className="btn btn-xs" onClick={() => up(d => { d.gradientColors = [...cur].reverse(); }, false)}>⇄ Reverse</button>
+      {own.length > 0 && <button className="btn btn-xs" onClick={() => up(d => { d.gradientColors = []; }, false)}>Use account colours</button>}
+    </div>
+  </Field>;
+}
+
+// Images of a gallery or a spoiler: upload, paste a link, pick from the library, reorder, caption, remove
+function ImageList({ b, up, label = "Images" }) {
+  const st = useStore.getState;
+  const items = b.items || [];
+  const blank = extra => ({ localData: "", url: "", attachId: "", useAttach: false, caption: "", ...extra });
+  const addFiles = async e => {
+    const files = [...e.target.files]; e.target.value = "";
+    const add = [];
+    for (const f of files) add.push(blank({ localData: await readAndCompressImage(f) }));
+    up(d => { (d.items = d.items || []).push(...add); }, false);
+  };
+  return <>
+    <div className="f-sec">{label} ({items.length})</div>
+    {items.map((it, i) => (
+      <SubCard key={i} title={`Image ${i + 1}`} onUp={() => up(d => swap(d.items, i, i - 1), false)} onDown={() => up(d => swap(d.items, i, i + 1), false)} onDel={() => up(d => { d.items.splice(i, 1); }, false)}>
+        <ImageSource item={it} onPatch={(fn, co) => up(d => fn(d.items[i]), co)} />
+        <TextInput className="inp" value={it.caption} placeholder="Caption (optional)" onChange={v => up(d => { d.items[i].caption = v; })} />
+      </SubCard>
+    ))}
+    <div className="f-inline">
+      <label className="btn btn-sm file-btn">⬆ Upload images<input type="file" accept="image/*" multiple onChange={addFiles} /></label>
+      <button className="btn btn-sm" onClick={() => { const u = prompt("Image URL"); if (u?.trim()) up(d => { (d.items = d.items || []).push(blank({ url: u.trim() })); }, false); }}>＋ Add URL</button>
+      <button className="btn btn-sm" onClick={() => st().setLeftTab("images")}>📚 From library</button>
+    </div>
+    <div className="hint">You can also drop image files onto the section on the post.</div>
   </>;
 }
 

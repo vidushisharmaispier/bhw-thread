@@ -7,6 +7,7 @@ import { dnd, hasFiles, clearDropMarkers } from "../lib/dnd.js";
 import { UserCell, today } from "./PostChrome.jsx";
 import { RegenTitle, GenReport } from "./AiTools.jsx";
 import ViewControls, { ViewFrame } from "./ViewControls.jsx";
+import { EmojiButton } from "./Pickers.jsx";
 
 function blockHTML(b, ctxAcc) {
   if (b.type === "spacer") return `<div style="height:${(Number(b.lines) || 1) * 1.5}em;display:flex;align-items:center;justify-content:center;"><span class="hint" style="opacity:.55;font-size:10.5px;">↕ spacing · ${b.lines} line(s)</span></div>`;
@@ -107,14 +108,21 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
         const data = await readAndCompressImage(files[0]);
         st().updateBlock(b.id, d => { d.localData = data; d.url = ""; }, false);
         if (files.length > 1) await addImageBlocks(files.slice(1), index + 1);
-      } else if (b.type === "gallery") {
+      } else if (b.type === "gallery" || b.type === "spoiler") {
         const items = [];
         for (const f of files) items.push({ localData: await readAndCompressImage(f), url: "", attachId: "", useAttach: false, caption: "" });
-        st().updateBlock(b.id, d => { d.items.push(...items); }, false);
+        st().updateBlock(b.id, d => { (d.items = d.items || []).push(...items); }, false);
+        if (b.type === "spoiler") st().toast(`Added ${items.length} image${items.length === 1 ? "" : "s"} inside the spoiler`);
       } else if (b.type === "service") {
         const data = await readAndCompressImage(files[0]);
         st().updateBlock(b.id, d => { d.image.localData = data; d.image.url = ""; }, false);
       } else await addImageBlocks(files, at);
+      return;
+    }
+    if (b.type === "spoiler" && dnd.data?.kind === "lib" && dnd.data.block?.type === "image") {
+      const url = dnd.data.block.url; dnd.data = null;
+      st().updateBlock(b.id, d => { (d.items = d.items || []).push({ localData: "", url, attachId: "", useAttach: false, caption: "" }); }, false);
+      st().toast("Added inside the spoiler");
       return;
     }
     handleDrop(at);
@@ -153,6 +161,8 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
         if (!dnd.data && !files) return;
         e.preventDefault(); e.stopPropagation();
         if (files && ["image", "gallery", "service"].includes(b.type)) { setDrop(null); return; }
+        // image files or a library image dropped on a spoiler go inside it
+        if (b.type === "spoiler" && (files || (dnd.data?.kind === "lib" && dnd.data.block?.type === "image"))) { if (drop !== "inside") setDrop("inside"); return; }
         const r = nodeRef.current.getBoundingClientRect();
         setDrop(e.clientY < r.top + r.height / 2 ? "before" : "after");
       }}
@@ -206,6 +216,7 @@ export default function Canvas() {
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <span className="hint">{acc.blocks.length ? `${acc.blocks.length} section${acc.blocks.length === 1 ? "" : "s"}` : ""}</span>
           <button className={"btn btn-sm" + (inlineAll ? " btn-accent" : "")} title="Edit every section right on the post (no clicking section by section)" onClick={() => st().toggleInlineAll()}>✎ {inlineAll ? "Editing all" : "Edit all"}</button>
+          <EmojiButton className="head-emoji" title="Insert an emoji or symbol where you're typing (post, side panel or BBCode)" />
           <ViewControls scrollRef={scrollRef} compact />
           <button className="btn btn-sm btn-ghost" title={previewTheme === "light" ? "Preview in dark mode" : "Preview in light mode"} onClick={() => st().togglePreviewTheme()}>{previewTheme === "light" ? "🌙" : "☀️"}</button>
           <button className="btn btn-sm" onClick={() => { if (!acc.blocks.length || confirm("Start a new blank thread? Save the current one first if you want to keep it.")) st().newThread(); }}>＋ New thread</button>

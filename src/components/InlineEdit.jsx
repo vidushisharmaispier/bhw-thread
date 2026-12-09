@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { useStore } from "../store.js";
-import { resolveColor, XF_SIZES, DIVIDER_STYLES } from "../lib/core.js";
+import { resolveColor, XF_SIZES, DIVIDER_STYLES, readAndCompressImage, headingGradient, compileBlock, makeCtx, renderBBCode } from "../lib/core.js";
 import RichText from "./RichText.jsx";
 import { canEditVisually } from "../lib/richtext.js";
 
@@ -97,6 +97,14 @@ function RichOrCode({ value, onChange, theme, style, rows = 3 }) {
   return <textarea className="inline-code" rows={rows} value={value || ""} onClick={e => e.stopPropagation()} onChange={e => onChange(e.target.value)} />;
 }
 
+// a section drawn exactly as it will look on BHW (not editable)
+function Rendered({ b, acc }) {
+  const html = b.type === "spacer"
+    ? `<div style="height:${(Number(b.lines) || 1) * 1.5}em;display:flex;align-items:center;justify-content:center;"><span class="hint" style="opacity:.55;font-size:10.5px;">↕ spacing · ${Number(b.lines) || 1} line(s)</span></div>`
+    : renderBBCode(compileBlock(b, makeCtx(acc, true)).replace(/\u200b/g, ""));
+  return <div className="inline-rendered" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
 // The section drawn as editable text, styled like the post
 export default function InlineBlock({ b, acc, focus = true }) {
   const wrap = useRef(null);
@@ -132,9 +140,12 @@ function InlineFields({ b, acc, focus }) {
   if (b.type === "heading") {
     const al = (b.align || "CENTER").toLowerCase();
     const color = resolveColor(b.color, t) || t.primary;
+    const grad = b.gradient === null || b.gradient === undefined ? !!s.gradient : !!b.gradient;
+    // show the gradient while editing (text filled with the gradient, the cursor stays visible)
+    const gradStyle = grad && b.title?.trim() ? { backgroundImage: `linear-gradient(90deg, ${headingGradient(b, t).join(", ")})`, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", WebkitTextFillColor: "transparent", caretColor: t.primary, display: "inline-block", maxWidth: "100%" } : { color };
     return <div style={{ textAlign: al }}>
       <InlinePlain value={b.kicker} onChange={set("kicker")} placeholder="SMALL LABEL (optional)" upper style={{ fontFamily: "Courier New, monospace", fontSize: 10, color: "#94A3B8", letterSpacing: 1 }} />
-      <InlinePlain value={b.title} onChange={set("title")} placeholder="Headline" style={{ fontFamily: headFont, fontSize: px(b.size || "7"), fontWeight: 700, color, lineHeight: 1.2 }} />
+      <InlinePlain value={b.title} onChange={set("title")} placeholder="Headline" style={{ fontFamily: headFont, fontSize: px(b.size || "7"), fontWeight: 700, lineHeight: 1.2, ...gradStyle }} />
       <InlinePlain value={b.subtitle} onChange={set("subtitle")} placeholder="Subtitle (optional)" style={{ fontFamily: headFont, fontSize: px("4"), fontStyle: "italic", color: t.secondary }} />
     </div>;
   }
@@ -205,9 +216,32 @@ function InlineFields({ b, acc, focus }) {
     </div>;
   }
   if (b.type === "spoiler") {
-    return <div className="inline-spoiler">
-      <div className="inline-spoiler-head">▸ <InlinePlain value={b.title} onChange={set("title")} placeholder="Click-to-open title" style={{ display: "inline-block", minWidth: 120, fontWeight: 700 }} /></div>
+    const items = b.items || [];
+    const imgs = items.length > 0 && <div className="inline-spoiler-imgs">
+      {items.map((it, i) => (
+        <figure key={i}>
+          {(it.localData || it.url) ? <img src={it.localData || it.url} alt={it.caption || `Image ${i + 1}`} /> : <div className="inline-noimg">no image</div>}
+          <button type="button" className="rm" title="Remove this image" aria-label={`Remove image ${i + 1}`} onClick={e => { e.stopPropagation(); up(d => { d.items.splice(i, 1); }); }}>✕</button>
+        </figure>
+      ))}
+    </div>;
+    const addFiles = async e => {
+      const files = [...e.target.files]; e.target.value = "";
+      const add = [];
+      for (const f of files) add.push({ localData: await readAndCompressImage(f), url: "", attachId: "", useAttach: false, caption: "" });
+      up(d => { (d.items = d.items || []).push(...add); });
+    };
+    const pos = (b.align || "LEFT").toLowerCase(), inside = (b.textAlign || b.align || "LEFT").toLowerCase();
+    return <div className="inline-spoiler" style={{ textAlign: inside }}>
+      <div className="inline-spoiler-head" style={{ textAlign: pos }}>▸ <InlinePlain value={b.title} onChange={set("title")} placeholder="Click-to-open title" style={{ display: "inline-block", minWidth: 120, fontWeight: 700 }} /></div>
+      {b.imagePos === "above" && imgs}
       <RichOrCode value={b.content} onChange={set("content")} theme={t} style={small} rows={5} />
+      {b.imagePos !== "above" && imgs}
+      <div className="inline-spoiler-add" onClick={e => e.stopPropagation()}>
+        <label className="btn btn-xs file-btn">🖼 Add images<input type="file" accept="image/*" multiple onChange={addFiles} /></label>
+        <button type="button" className="btn btn-xs" onClick={() => st().setLeftTab("images")}>📚 From library</button>
+        <span className="hint">or drop image files here</span>
+      </div>
     </div>;
   }
   if (b.type === "faq") {
@@ -244,16 +278,23 @@ function InlineFields({ b, acc, focus }) {
       <div className="hint" style={{ textAlign: "center" }}>Add or replace images in the panel on the right, or drop files here.</div>
     </div>;
   }
+  // dividers and spacing: always show the real line / space; the style buttons appear when you click it
   if (b.type === "divider") {
-    return <div className="inline-chips">
-      <span className="hint">Divider style:</span>
-      {Object.entries(DIVIDER_STYLES).map(([k, l]) => <button key={k} type="button" className={(b.style || s.divider) === k ? "on" : ""} onClick={e => { e.stopPropagation(); up(d => { d.style = k; }); }}>{l}</button>)}
+    return <div>
+      <Rendered b={b} acc={acc} />
+      {focus && <div className="inline-chips">
+        <span className="hint">Divider style:</span>
+        {Object.entries(DIVIDER_STYLES).map(([k, l]) => <button key={k} type="button" className={(b.style || s.divider) === k ? "on" : ""} onClick={e => { e.stopPropagation(); up(d => { d.style = k; }); }}>{l}</button>)}
+      </div>}
     </div>;
   }
   if (b.type === "spacer") {
-    return <div className="inline-chips">
-      <span className="hint">Empty space:</span>
-      {[1, 2, 3, 4, 6].map(n => <button key={n} type="button" className={Number(b.lines) === n ? "on" : ""} onClick={e => { e.stopPropagation(); up(d => { d.lines = n; }); }}>{n} line{n > 1 ? "s" : ""}</button>)}
+    return <div>
+      <Rendered b={b} acc={acc} />
+      {focus && <div className="inline-chips">
+        <span className="hint">Empty space:</span>
+        {[1, 2, 3, 4, 6].map(n => <button key={n} type="button" className={Number(b.lines) === n ? "on" : ""} onClick={e => { e.stopPropagation(); up(d => { d.lines = n; }); }}>{n} line{n > 1 ? "s" : ""}</button>)}
+      </div>}
     </div>;
   }
   if (b.type === "custom") {

@@ -53,6 +53,7 @@ export function imageRefs(acc) {
   acc.blocks.forEach(b => {
     if (b.type === "image") out.push({ blockId: b.id, where: "self", item: b, label: "Image" });
     if (b.type === "gallery") b.items.forEach((it, i) => out.push({ blockId: b.id, where: i, item: it, label: `Gallery #${i + 1}` }));
+    if (b.type === "spoiler") (b.items || []).forEach((it, i) => out.push({ blockId: b.id, where: i, item: it, label: `Spoiler "${b.title || ""}" #${i + 1}` }));
     if (b.type === "service" && imgStatus(b.image) !== "empty") out.push({ blockId: b.id, where: "image", item: b.image, label: `Service: ${b.title}` });
   });
   return out;
@@ -496,6 +497,19 @@ export const useStore = create(immer((set, get) => ({
       get().toast(`Couldn't remove the image: ${e.message}`);
     }
   },
+  // Remove several images from the library at once (one message at the end)
+  hideLibraryImages: async urls => {
+    const list = [...new Set(urls)].filter(Boolean);
+    if (!list.length) return;
+    const markers = list.map(url => ({ id: "hidden-" + uid(), kind: "hidden", url, created_at: new Date().toISOString() }));
+    set(s => { s.libImages.rows.push(...markers); });
+    let failed = 0;
+    for (let i = 0; i < list.length; i++) {
+      try { await dbHideImage(list[i]); }
+      catch { failed++; set(s => { s.libImages.rows = s.libImages.rows.filter(r => r.id !== markers[i].id); }); }
+    }
+    get().toast(failed ? `Removed ${list.length - failed} of ${list.length} images. ${failed} couldn't be removed; try again` : `Removed ${list.length} image${list.length === 1 ? "" : "s"} from your image library`, failed ? { err: true } : undefined);
+  },
   // Use a library image: replaces the selected image, adds to the selected gallery / service, or inserts a new image section
   useLibraryImage: url => {
     const s0 = get();
@@ -503,9 +517,9 @@ export const useStore = create(immer((set, get) => ({
     if (sel?.type === "image") {
       get().updateBlock(sel.id, d => { d.url = url; d.localData = ""; d.useAttach = false; d.attachId = ""; delete d.gen; }, false);
       get().toast("Image replaced");
-    } else if (sel?.type === "gallery") {
-      get().updateBlock(sel.id, d => { d.items.push({ localData: "", url, attachId: "", useAttach: false, caption: "" }); }, false);
-      get().toast("Added to the gallery");
+    } else if (sel?.type === "gallery" || sel?.type === "spoiler") {
+      get().updateBlock(sel.id, d => { (d.items = d.items || []).push({ localData: "", url, attachId: "", useAttach: false, caption: "" }); }, false);
+      get().toast(sel.type === "spoiler" ? "Added inside the spoiler" : "Added to the gallery");
     } else if (sel?.type === "service") {
       get().updateBlock(sel.id, d => { d.image = { localData: "", url, attachId: "", useAttach: false }; }, false);
       get().toast("Service image set");
