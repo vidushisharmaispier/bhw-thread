@@ -1,6 +1,7 @@
 import React, { useRef } from "react";
 import RichText from "./RichText.jsx";
 import { readAndCompressImage, imgSrcFor, imgStatus, isHex, fixHex, widthPx } from "../lib/core.js";
+import { storageReady, storageKeyProblem } from "../lib/supabase.js";
 
 export const Field = ({ label, right, children }) => (
   <div className="f-group">
@@ -117,7 +118,13 @@ export function StatusBadge({ item }) {
   const st = imgStatus(item);
   if (st === "attach") return <span className="badge ok">BHW attachment</span>;
   if (st === "url") return <span className="badge ok">Hosted URL ✓</span>;
-  if (st === "local") return <span className="badge warn">Local only</span>;
+  if (st === "local") return (
+    <span className="badge warn" title={storageReady
+      ? "Only in this browser for now. Press Save to upload it and get a link."
+      : `Only in this browser. It can't be uploaded: ${storageKeyProblem || "VITE_SUPABASE_ANON_KEY is empty in .env"}.`}>
+      Local only{storageReady ? "" : " · not uploading"}
+    </span>
+  );
   return <span className="badge muted">Empty</span>;
 }
 

@@ -10,7 +10,7 @@ import { parseCompetitorUrl } from "./lib/research.js";
 import { bbcodeToBlocks } from "./lib/bbimport.js";
 import { apiFetchThread, apiAnalyze, apiHealth } from "./lib/api.js";
 import { orderThreads, moveId } from "./lib/threadOrder.js";
-import { dbReady, storageReady, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbInsertImage, dbListImages, dbHideImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
+import { dbReady, storageReady, storageKeyProblem, dbUpsertThread, dbDeleteThread, dbListThreads, dbListAccounts, dbUpsertAccount, dbUploadImage, dbInsertImage, dbListImages, dbHideImage, dbListCompetitors, dbInsertCompetitor, dbUpdateCompetitor, dbDeleteCompetitor } from "./lib/supabase.js";
 
 export const activeAcc = s => s.data.accounts.find(a => a.id === s.data.activeAccountId) || s.data.accounts[0];
 
@@ -227,7 +227,17 @@ export const useStore = create(immer((set, get) => ({
   closeModal: () => set(s => { s.modal = null; }),
   setLeftTab: t => set(s => { s.leftTab = t; }),
   select: id => set(s => { s.selectedId = id; }),
+  libLoaded: false, // saved threads have been loaded from the database (or there's none)
   inlineAll: (() => { try { return localStorage.getItem("bhw.inlineAll") === "1"; } catch { return false; } })(),
+  // how the post is shown: zoom (0.5–2) and screen size (desktop / tablet / mobile); remembered per browser
+  postView: (() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("bhw.view") || "{}");
+      return { zoom: Math.min(2, Math.max(0.5, Number(v.zoom) || 1)), device: ["desktop", "tablet", "mobile"].includes(v.device) ? v.device : "desktop" };
+    } catch { return { zoom: 1, device: "desktop" }; }
+  })(),
+  setZoom: z => set(s => { s.postView.zoom = Math.min(2, Math.max(0.5, Math.round(Number(z) * 100) / 100 || 1)); try { localStorage.setItem("bhw.view", JSON.stringify(s.postView)); } catch {} }),
+  setDevice: d => set(s => { if (["desktop", "tablet", "mobile"].includes(d)) s.postView.device = d; try { localStorage.setItem("bhw.view", JSON.stringify(s.postView)); } catch {} }),
   toggleInlineAll: () => set(s => { s.inlineAll = !s.inlineAll; try { localStorage.setItem("bhw.inlineAll", s.inlineAll ? "1" : "0"); } catch {} }),
   togglePreviewTheme: () => set(s => { s.data.previewTheme = s.data.previewTheme === "light" ? "dark" : "light"; }),
 
@@ -508,7 +518,9 @@ export const useStore = create(immer((set, get) => ({
   // ================= library (saved threads) =================
   saveEntry: async ({ asNew, name, isTemplate }) => {
     get().flushHistory();
-    if (storageReady && imageRefs(activeAcc(get())).some(r => imgStatus(r.item) === "local")) await get().uploadLocalImages();
+    const localImgs = imageRefs(activeAcc(get())).filter(r => imgStatus(r.item) === "local").length;
+    if (storageReady && localImgs) await get().uploadLocalImages();
+    else if (localImgs) get().toast(`${localImgs} image(s) stay in this browser only: uploads are off because ${storageKeyProblem || "VITE_SUPABASE_ANON_KEY is empty in .env"}`, { err: true });
     const now = new Date().toISOString();
     let entryId = null;
     set(s => {
@@ -616,6 +628,7 @@ export const useStore = create(immer((set, get) => ({
         const byId = new Map(s.data.library.map(e => [e.id, e]));
         remote.forEach(r => { const l = byId.get(r.id); if (!l || new Date(r.updatedAt) >= new Date(l.updatedAt)) byId.set(r.id, r); });
         s.data.library = [...byId.values()].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+        s.libLoaded = true;
       });
       for (const e of get().data.library.filter(x => !x.synced)) {
         await dbUpsertThread(e);
@@ -662,7 +675,34 @@ export const useStore = create(immer((set, get) => ({
     } catch (e) {
       console.warn("Database sync failed:", e.message);
       if (!silent) get().toast("Database sync failed: " + e.message, { err: true });
+    } finally {
+      if (!get().libLoaded) set(s => { s.libLoaded = true; });
     }
+  },
+  // Open a saved thread from its link (/thread/<id>). On another computer the saved threads may still be
+  // loading from the database, so it waits for them (up to 20 s) before saying the thread wasn't found.
+  openThreadById: async id => {
+    const find = () => get().data.library.find(e => e.id === id);
+    if (!find() && dbReady && !get().libLoaded) {
+      await new Promise(done => {
+        const stop = useStore.subscribe(s => { if (s.libLoaded || s.data.library.some(e => e.id === id)) { stop(); done(); } });
+        setTimeout(() => { stop(); done(); }, 20000);
+      });
+    }
+    const e = find();
+    if (!e) {
+      get().toast("That thread wasn't found. It may have been deleted, or it's only saved in another browser", { err: true });
+      set(s => { s.view = "saved"; });
+      return false;
+    }
+    const acc = get().data.accounts.find(a => a.slot === e.accountSlot);
+    if (acc && acc.currentLibId === id) { // already open in its account: just show it
+      if (acc.id !== get().data.activeAccountId) get().switchAccount(acc.id);
+      set(s => { s.view = "builder"; });
+      return true;
+    }
+    await get().openFromLibrary(id);
+    return true;
   }
 })));
 

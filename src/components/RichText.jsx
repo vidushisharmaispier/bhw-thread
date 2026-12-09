@@ -20,9 +20,10 @@ export default function RichText({ value, onChange, rows = 5, theme, primary, ch
     bar.current.style.left = "0px";
     const area = ed.current.closest(".bbWrapper") || ed.current.closest(".canvas-scroll") || document.body;
     const ar = area.getBoundingClientRect();
-    bar.current.style.maxWidth = `${Math.floor(ar.width)}px`;
+    const z = area.offsetWidth ? ar.width / area.offsetWidth || 1 : 1; // the post may be zoomed
+    bar.current.style.maxWidth = `${Math.floor(ar.width / z)}px`;
     const br = bar.current.getBoundingClientRect();
-    if (br.width && br.right > ar.right) bar.current.style.left = `${Math.max(ar.left - br.left, ar.right - br.right)}px`;
+    if (br.width && br.right > ar.right) bar.current.style.left = `${Math.max(ar.left - br.left, ar.right - br.right) / z}px`;
   };
   const lastOut = useRef(null);     // what we last sent up (so our own edits don't reset the caret)
   const savedRange = useRef(null);

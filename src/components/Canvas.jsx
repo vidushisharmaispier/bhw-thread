@@ -6,6 +6,7 @@ import { BLOCK_LABEL, compileBlock, makeCtx, renderBBCode, escapeHtml, readAndCo
 import { dnd, hasFiles, clearDropMarkers } from "../lib/dnd.js";
 import { UserCell, today } from "./PostChrome.jsx";
 import { RegenTitle, GenReport } from "./AiTools.jsx";
+import ViewControls, { ViewFrame } from "./ViewControls.jsx";
 
 function blockHTML(b, ctxAcc) {
   if (b.type === "spacer") return `<div style="height:${(Number(b.lines) || 1) * 1.5}em;display:flex;align-items:center;justify-content:center;"><span class="hint" style="opacity:.55;font-size:10.5px;">↕ spacing · ${b.lines} line(s)</span></div>`;
@@ -57,8 +58,8 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
     const img = node?.querySelector(".blk-content img");
     if (!img) { setHandle(null); return; }
     const place = () => {
-      const nr = node.getBoundingClientRect(), ir = img.getBoundingClientRect();
-      setHandle({ left: ir.right - nr.left - 8, top: ir.bottom - nr.top - 8 });
+      const nr = node.getBoundingClientRect(), ir = img.getBoundingClientRect(), z = scaleOf(node);
+      setHandle({ left: (ir.right - nr.left) / z - 8, top: (ir.bottom - nr.top) / z - 8 });
     };
     if (img.complete) place(); else img.addEventListener("load", place, { once: true });
   }, [selected, b, html]);
@@ -69,21 +70,26 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
     const img = node.querySelector(".blk-content img");
     if (!img) return;
     node.setAttribute("draggable", "false");
-    const startX = e.clientX, startW = img.getBoundingClientRect().width;
-    const maxW = node.querySelector(".blk-content").getBoundingClientRect().width;
+    const z = scaleOf(node); // the post may be zoomed: work in the post's own pixels
+    const startX = e.clientX, startW = img.offsetWidth;
+    const maxW = node.querySelector(".blk-content").offsetWidth;
     const badge = document.getElementById("resize-badge");
     const move = ev => {
-      const w = Math.round(Math.max(60, Math.min(maxW, startW + (ev.clientX - startX) * (b.align === "CENTER" ? 2 : 1))));
+      const w = Math.round(Math.max(60, Math.min(maxW, startW + (ev.clientX - startX) / z * (b.align === "CENTER" ? 2 : 1))));
       img.style.width = w + "px";
       badge.style.display = "block"; badge.style.left = ev.clientX + 14 + "px"; badge.style.top = ev.clientY + 14 + "px"; badge.textContent = `${w}px`;
       const nr = node.getBoundingClientRect(), ir = img.getBoundingClientRect();
-      setHandle({ left: ir.right - nr.left - 8, top: ir.bottom - nr.top - 8 });
+      setHandle({ left: (ir.right - nr.left) / z - 8, top: (ir.bottom - nr.top) / z - 8 });
     };
     const up = () => {
       document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
+      // the click that ends the drag would otherwise land on the canvas and deselect the image
+      const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener("click", eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
       badge.style.display = "none";
       node.setAttribute("draggable", "true");
-      const w = Math.round(img.getBoundingClientRect().width);
+      const w = Math.round(img.offsetWidth);
       st().updateBlock(b.id, d => { d.width = w >= maxW - 4 ? "full" : String(w); }, false);
     };
     document.addEventListener("mousemove", move);
@@ -167,6 +173,12 @@ const BlockNode = memo(function BlockNode({ b, index, count, selected, ctxAcc })
   );
 });
 
+// how much the post is zoomed on screen (1 = 100%)
+function scaleOf(el) {
+  const w = el.offsetWidth;
+  return w ? el.getBoundingClientRect().width / w || 1 : 1;
+}
+
 export default function Canvas() {
   const acc = useStore(activeAcc);
   const selectedId = useStore(s => s.selectedId);
@@ -175,6 +187,7 @@ export default function Canvas() {
   const st = useStore.getState;
   const [endOver, setEndOver] = useState(false);
   const [fileOver, setFileOver] = useState(false);
+  const scrollRef = useRef(null);
   const ctxAcc = useMemo(() => ({ name: acc.name, theme: acc.theme, style: acc.style }), [acc.name, acc.theme, acc.style]);
   const manual = acc.manualBBCode !== null && acc.manualBBCode !== undefined;
 
@@ -193,6 +206,7 @@ export default function Canvas() {
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <span className="hint">{acc.blocks.length ? `${acc.blocks.length} section${acc.blocks.length === 1 ? "" : "s"}` : ""}</span>
           <button className={"btn btn-sm" + (inlineAll ? " btn-accent" : "")} title="Edit every section right on the post (no clicking section by section)" onClick={() => st().toggleInlineAll()}>✎ {inlineAll ? "Editing all" : "Edit all"}</button>
+          <ViewControls scrollRef={scrollRef} compact />
           <button className="btn btn-sm btn-ghost" title={previewTheme === "light" ? "Preview in dark mode" : "Preview in light mode"} onClick={() => st().togglePreviewTheme()}>{previewTheme === "light" ? "🌙" : "☀️"}</button>
           <button className="btn btn-sm" onClick={() => { if (!acc.blocks.length || confirm("Start a new blank thread? Save the current one first if you want to keep it.")) st().newThread(); }}>＋ New thread</button>
         </div>
@@ -207,12 +221,13 @@ export default function Canvas() {
           </span>
         </div>
       )}
-      <div className={"canvas-scroll" + (fileOver ? " file-over" : "")}
+      <div ref={scrollRef} className={"canvas-scroll" + (fileOver ? " file-over" : "")}
         onDragOver={e => { if (dnd.data || hasFiles(e)) { e.preventDefault(); if (hasFiles(e)) setFileOver(true); } }}
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFileOver(false); }}
         onDrop={dropAtEnd}
         onClick={e => { if (!e.target.closest(".blk") && !e.target.closest("button") && selectedId) st().select(null); }}>
         <GenReport />
+        <ViewFrame scrollRef={scrollRef}>
         <article className="bhw-post-card">
           <UserCell acc={acc} />
           <div className="bhw-content-cell">
@@ -239,6 +254,7 @@ export default function Canvas() {
               onDrop={dropAtEnd}>Drop an element or image here to add it at the end</div>
           </div>
         </article>
+        </ViewFrame>
       </div>
       <div className="resize-badge" id="resize-badge" />
     </section>

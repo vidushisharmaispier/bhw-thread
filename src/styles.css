@@ -674,3 +674,37 @@
 .add-acc { background: #fff; margin-bottom: 16px; max-width: 720px; border: 1.5px solid var(--ui-accent); }
 .acc-remove { color: #b91c1c; }
 .acc-remove:hover { background: #fef2f2; color: #991b1b; }
+
+/* ---------- View: screen size + zoom (canvas and Preview) ---------- */
+.view-ctrls { display: flex; align-items: center; gap: 6px; }
+.vp-seg { display: inline-flex; border: 1px solid var(--ui-border); border-radius: 7px; overflow: hidden; background: var(--ui-panel); }
+.vp-seg button { border: 0; background: transparent; color: var(--ui-muted); font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.vp-seg button + button { border-left: 1px solid var(--ui-border); }
+.vp-seg button:hover { color: var(--ui-text); background: var(--ui-input); }
+.vp-seg button.on { background: var(--ui-accent); color: var(--ui-accent-ink, #fff); }
+.zoom-ctrls { display: inline-flex; align-items: center; gap: 2px; }
+.zoom-ctrls .btn { min-width: 26px; justify-content: center; }
+.zoom-ctrls .zoom-val { min-width: 48px; font-variant-numeric: tabular-nums; }
+.zoom-ctrls .btn[disabled] { opacity: .4; cursor: default; }
+.canvas-head { flex-wrap: wrap; }
+
+.vp-frame { margin: 0 auto; }
+/* desktop: BHW's post column is ~900px; zoom makes it bigger or smaller (scroll sideways when it's wider) */
+.vp-frame.vp-desktop { width: 900px; }
+.canvas-scroll, .preview-full-scroll { overflow-x: auto; }
+.vp-tablet, .vp-mobile { max-width: none; box-shadow: 0 0 0 1px var(--pv-border), 0 10px 40px rgba(0,0,0,.35); border-radius: 14px; padding: 10px 8px 14px; background: var(--pv-bg); }
+.vp-label { text-align: center; font-size: 11px; color: var(--pv-muted); margin: 0 0 8px; letter-spacing: .02em; }
+.vp-tablet .bhw-post-card, .vp-mobile .bhw-post-card, .vp-tablet .bhw-thread-head, .vp-mobile .bhw-thread-head { max-width: none; }
+
+/* phone: BHW's forum software moves the user info into a bar above the post */
+.vp-mobile .bhw-post-card { grid-template-columns: 1fr; border-radius: 0; box-shadow: none; }
+.vp-mobile .bhw-user-cell { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "av name" "av rank"; column-gap: 10px; align-items: center; text-align: left; border-right: 0; border-bottom: 1px solid var(--pv-border); border-radius: 0; padding: 8px 10px; }
+.vp-mobile .bhw-avatar { grid-area: av; width: 40px; height: 40px; font-size: 16px; margin: 0; border-width: 1.5px; }
+.vp-mobile .bhw-username { grid-area: name; }
+.vp-mobile .bhw-usertitle, .vp-mobile .bhw-stats { display: none; }
+.vp-mobile .bhw-rank { grid-area: rank; justify-self: start; margin-top: 2px; }
+.vp-mobile .bhw-content-cell { padding: 10px 10px 18px; }
+.vp-mobile .bhw-thread-title { font-size: 17px; }
+/* tablet: narrower user column */
+.vp-tablet .bhw-post-card { grid-template-columns: 112px 1fr; }
+.vp-tablet .bhw-avatar { width: 68px; height: 68px; }

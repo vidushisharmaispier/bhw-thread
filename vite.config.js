@@ -97,7 +97,8 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: mode === "single" ? [react(), viteSingleFile()] : [react(), localSignIn(), localApi()],
-    base: "./",
+    // "/" so links like /thread/<id> load the app's files from the site root; the single-file build stays relative
+    base: mode === "single" ? "./" : "/",
     build: { outDir: mode === "single" ? "dist-single" : "dist", chunkSizeWarningLimit: 1500 }
   };
 });

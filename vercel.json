@@ -21,5 +21,11 @@
     "api/db.js": {
       "maxDuration": 30
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/|__auth/)[^.]*)",
+      "destination": "/index.html"
+    }
+  ]
 }

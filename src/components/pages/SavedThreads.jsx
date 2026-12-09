@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { pathFor } from "../../lib/router.js";
 import { useStore } from "../../store.js";
 import { Logo } from "../controls.jsx";
 
@@ -55,7 +56,7 @@ export default function SavedThreads() {
               const a = accounts.find(x => x.slot === e.accountSlot);
               return (
                 <tr key={e.id}>
-                  <td><a href="#" style={{ fontWeight: 700, color: "var(--ui-text)" }} onClick={ev => { ev.preventDefault(); st().openFromLibrary(e.id); }}>{e.isTemplate ? "★ " : ""}{e.title}</a>
+                  <td><a href={pathFor("builder", e.id)} title="Open · Ctrl+click opens it in a new tab" style={{ fontWeight: 700, color: "var(--ui-text)" }} onClick={ev => { if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return; ev.preventDefault(); st().openFromLibrary(e.id); }}>{e.isTemplate ? "★ " : ""}{e.title}</a>
                     {e.threadTitle && e.threadTitle !== e.title && <div className="hint">{e.threadTitle}</div>}</td>
                   <td><div className="f-inline">{a && <Logo acc={a} style={{ width: 22, height: 22, fontSize: 10 }} />}{e.accountName}</div></td>
                   <td><span className={"badge " + (e.status === "generated" ? "ok" : "muted")}>{e.status === "generated" ? "AI generated" : "Draft"}</span></td>
@@ -64,6 +65,7 @@ export default function SavedThreads() {
                   <td className="hint">{new Date(e.updatedAt).toLocaleString()}</td>
                   <td><div className="f-inline" style={{ justifyContent: "flex-end" }}>
                     <button className="btn btn-xs" onClick={() => st().openFromLibrary(e.id)}>Edit</button>
+                    <button className="btn btn-xs" title="Copy this thread's link" aria-label={`Copy link to ${e.title}`} onClick={() => navigator.clipboard.writeText(window.location.origin + pathFor("builder", e.id)).then(() => st().toast("Thread link copied"))}>🔗</button>
                     <button className="btn btn-xs" onClick={() => st().duplicateLibEntry(e.id)}>Duplicate</button>
                     <button className="btn btn-xs" title={e.isTemplate ? "Unmark template" : "Mark as template"} onClick={() => st().toggleTemplate(e.id)}>{e.isTemplate ? "★" : "☆"}</button>
                     <button className="btn btn-xs btn-danger" onClick={() => { if (confirm(`Delete "${e.title}"? This can't be undone.`)) st().deleteLibEntry(e.id); }}>✕</button>

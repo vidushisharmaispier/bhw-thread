@@ -20,6 +20,7 @@ import SaveModal from "./components/modals/SaveModal.jsx";
 import SheetModal from "./components/modals/SheetModal.jsx";
 import ImportModal from "./components/modals/ImportModal.jsx";
 import { looksLikeBBCode } from "./lib/bbimport.js";
+import { startRouter } from "./lib/router.js";
 
 // Active account's colors drive the whole UI
 function useAccountTheme() {
@@ -116,6 +117,7 @@ export default function App() {
   const view = useStore(s => s.view);
 
   useEffect(() => { useStore.getState().init(); }, []);
+  useEffect(() => { if (ready) return startRouter(useStore, activeAcc); }, [ready]); // /thread/<id> links
   useAccountTheme();
   useShortcuts();
   useCaptureListener();
