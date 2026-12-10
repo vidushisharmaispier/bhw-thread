@@ -347,13 +347,17 @@ export default function RightPanel() {
   const bodyRef = useRef(null);
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [selectedId]);
   const def = b && BLOCK_DEFS.find(d => d.type === b.type);
+  const drawer = useStore(s => s.drawer);
   return (
     <aside className="right-pane">
       <div className="right-head">
         {b ? <>
           <div className="rt"><span className="ic">{def?.icon}</span>{BLOCK_LABEL[b.type]}</div>
-          <button className="btn btn-xs" title="Deselect (Esc)" onClick={() => useStore.getState().select(null)}>✕ Done</button>
-        </> : <div className="rt">Settings</div>}
+          <button className="btn btn-xs" title="Deselect (Esc)" onClick={() => { useStore.getState().select(null); useStore.getState().setDrawer(null); }}>✕ Done</button>
+        </> : <>
+          <div className="rt">Settings</div>
+          {drawer === "right" && <button className="btn btn-xs" title="Close (Esc)" onClick={() => useStore.getState().setDrawer(null)}>✕</button>}
+        </>}
       </div>
       <div className="right-body" ref={bodyRef}>
         {b ? <BlockForm key={b.id} b={b} acc={acc} /> : <Empty acc={acc} />}

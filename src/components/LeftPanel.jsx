@@ -134,12 +134,14 @@ function Library() {
 export default function LeftPanel() {
   const tab = useStore(s => s.leftTab);
   const setTab = useStore(s => s.setLeftTab);
+  const drawer = useStore(s => s.drawer);
   return (
     <aside className="left-pane">
       <div className="tabs">
         <button className={"tab" + (tab === "elements" ? " active" : "")} onClick={() => setTab("elements")}>Add</button>
         <button className={"tab" + (tab === "images" ? " active" : "")} onClick={() => setTab("images")}>Images</button>
         <button className={"tab" + (tab === "library" ? " active" : "")} onClick={() => setTab("library")}>Saved threads</button>
+        {drawer === "left" && <button className="tab tab-close" title="Close (Esc)" aria-label="Close panel" onClick={() => useStore.getState().setDrawer(null)}>✕</button>}
       </div>
       <div className="tab-body active">{tab === "elements" ? <Palette /> : tab === "images" ? <ImageLibrary /> : <Library />}</div>
     </aside>

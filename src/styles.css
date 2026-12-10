@@ -4213,3 +4213,169 @@ tr:hover .inline-x,
   box-shadow: 0 4px 14px rgba(0, 0, 0, .22);
   text-align: left;
 }
+
+/* ===== Responsive Builder: laptops and smaller screens =====
+   Wide screens: three columns. Laptops: narrower panels and a slimmer toolbar.
+   Up to 1180px the settings panel slides over the post; up to 900px the Add panel does too.
+   The panel buttons at both ends of the toolbar hide or show each panel. */
+.workspace {
+  --lw: 250px;
+  --rw: 330px;
+  grid-template-columns: var(--lw) minmax(0, 1fr) var(--rw);
+  position: relative;
+  overflow: hidden;
+}
+
+.workspace>.left-pane,
+.workspace>.right-pane {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.workspace.no-left {
+  --lw: 0px;
+}
+
+.workspace.no-right {
+  --rw: 0px;
+}
+
+.workspace.no-left>.left-pane,
+.workspace.no-right>.right-pane {
+  display: none;
+}
+
+.panel-tog {
+  padding: 4px 6px;
+  line-height: 0;
+  color: var(--ui-muted, #6b7280);
+  flex: none;
+}
+
+.panel-tog.on {
+  color: var(--ui-accent);
+}
+
+.tab.tab-close {
+  flex: 0 0 34px;
+}
+
+@media (max-width: 1500px) {
+  .workspace {
+    --lw: 228px;
+    --rw: 300px;
+  }
+}
+
+@media (max-width: 1360px) {
+  .workspace {
+    --lw: 212px;
+    --rw: 284px;
+  }
+
+  .app-body {
+    grid-template-columns: 62px minmax(0, 1fr);
+  }
+
+  .nav-lbl {
+    font-size: 9.5px;
+  }
+
+  .canvas-head {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .canvas-head .ch-lbl,
+  .canvas-head .ch-count,
+  .canvas-head .vp-txt {
+    display: none;
+  }
+
+  .canvas-scroll {
+    padding: 16px 12px 80px;
+  }
+}
+
+/* settings panel slides over the post */
+.workspace.right-drawer {
+  --rw: 0px;
+}
+
+.workspace.right-drawer>.right-pane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(330px, 92vw);
+  z-index: 40;
+  transform: translateX(105%);
+  visibility: hidden;
+  transition: transform .2s ease, visibility .2s;
+  box-shadow: -14px 0 34px rgba(0, 0, 0, .2);
+}
+
+.workspace.right-drawer.right-open>.right-pane {
+  transform: none;
+  visibility: visible;
+}
+
+/* Add / Images / Saved panel slides over the post */
+.workspace.left-drawer {
+  --lw: 0px;
+}
+
+.workspace.left-drawer>.left-pane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: min(280px, 88vw);
+  z-index: 41;
+  transform: translateX(-105%);
+  visibility: hidden;
+  transition: transform .2s ease, visibility .2s;
+  box-shadow: 14px 0 34px rgba(0, 0, 0, .2);
+}
+
+.workspace.left-drawer.left-open>.left-pane {
+  transform: none;
+  visibility: visible;
+}
+
+@media (max-width: 760px) {
+  .app-body {
+    grid-template-columns: 50px minmax(0, 1fr);
+  }
+
+  .nav-lbl {
+    display: none;
+  }
+
+  .canvas-head .title-input {
+    min-width: 90px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .workspace.right-drawer>.right-pane,
+  .workspace.left-drawer>.left-pane {
+    transition: none;
+  }
+}
+
+/* the post always sits in the middle column, even when a panel slides over it and leaves its own column */
+.workspace>.canvas-pane {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* slide-over panels sit above the post's toolbar (50) and below pop-ups and dialogs */
+.workspace.right-drawer>.right-pane {
+  z-index: 60;
+}
+
+.workspace.left-drawer>.left-pane {
+  z-index: 61;
+}

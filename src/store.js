@@ -261,10 +261,19 @@ export const useStore = create(immer((set, get) => ({
   postView: (() => {
     try {
       const v = JSON.parse(localStorage.getItem("bhw.view") || "{}");
-      return { zoom: Math.min(2, Math.max(0.5, Number(v.zoom) || 1)), device: ["desktop", "tablet", "mobile"].includes(v.device) ? v.device : "desktop" };
-    } catch { return { zoom: 1, device: "desktop" }; }
+      return { zoom: Math.min(2, Math.max(0.5, Number(v.zoom) || 1)), device: ["desktop", "tablet", "mobile"].includes(v.device) ? v.device : "desktop", fit: v.fit !== false };
+    } catch { return { zoom: 1, device: "desktop", fit: true }; }
   })(),
-  setZoom: z => set(s => { s.postView.zoom = Math.min(2, Math.max(0.5, Math.round(Number(z) * 100) / 100 || 1)); try { localStorage.setItem("bhw.view", JSON.stringify(s.postView)); } catch {} }),
+  // fit = shrink the post to the space available (follows the window); any manual zoom turns it off
+  fitZoom: {}, // per view: { canvas, preview }
+  setFitZoom: (name, z) => { if (Math.abs((get().fitZoom[name] ?? 1) - z) > 0.004) set(s => { s.fitZoom[name] = z; }); },
+  setFit: on => set(s => { s.postView.fit = !!on; try { localStorage.setItem("bhw.view", JSON.stringify(s.postView)); } catch {} }),
+  setZoom: z => set(s => { s.postView.zoom = Math.min(2, Math.max(0.5, Math.round(Number(z) * 100) / 100 || 1)); s.postView.fit = false; try { localStorage.setItem("bhw.view", JSON.stringify(s.postView)); } catch {} }),
+  // side panels in the Builder: shown or hidden (remembered per browser). On narrow screens they slide over the post instead.
+  panels: (() => { try { const v = JSON.parse(localStorage.getItem("bhw.panels") || "{}"); return { left: v.left !== false, right: v.right !== false }; } catch { return { left: true, right: true }; } })(),
+  drawer: null, // "left" | "right" while a side panel is slid open over the post (narrow screens)
+  togglePanel: side => set(s => { s.panels[side] = !s.panels[side]; try { localStorage.setItem("bhw.panels", JSON.stringify(s.panels)); } catch {} }),
+  setDrawer: d => set(s => { s.drawer = d; }),
   setDevice: d => set(s => { if (["desktop", "tablet", "mobile"].includes(d)) s.postView.device = d; try { localStorage.setItem("bhw.view", JSON.stringify(s.postView)); } catch {} }),
   toggleInlineAll: () => set(s => { s.inlineAll = !s.inlineAll; try { localStorage.setItem("bhw.inlineAll", s.inlineAll ? "1" : "0"); } catch {} }),
   togglePreviewTheme: () => set(s => { s.data.previewTheme = s.data.previewTheme === "light" ? "dark" : "light"; }),

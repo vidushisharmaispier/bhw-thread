@@ -7,6 +7,7 @@ import { dnd, hasFiles, clearDropMarkers } from "../lib/dnd.js";
 import { UserCell, today } from "./PostChrome.jsx";
 import { RegenTitle, GenReport } from "./AiTools.jsx";
 import ViewControls, { ViewFrame } from "./ViewControls.jsx";
+import { useMedia, RIGHT_DRAWER_Q, LEFT_DRAWER_Q } from "../lib/useMedia.js";
 import { EmojiButton } from "./Pickers.jsx";
 
 function blockHTML(b, ctxAcc) {
@@ -201,6 +202,15 @@ export default function Canvas() {
   const [endOver, setEndOver] = useState(false);
   const [fileOver, setFileOver] = useState(false);
   const scrollRef = useRef(null);
+  const panels = useStore(s => s.panels);
+  const drawer = useStore(s => s.drawer);
+  const rightNarrow = useMedia(RIGHT_DRAWER_Q);
+  const leftNarrow = useMedia(LEFT_DRAWER_Q);
+  const leftShown = leftNarrow ? drawer === "left" : panels.left;
+  const rightShown = rightNarrow ? drawer === "right" : panels.right;
+  const togglePanel = side => (side === "left" ? leftNarrow : rightNarrow)
+    ? st().setDrawer(drawer === side ? null : side)
+    : st().togglePanel(side);
   const ctxAcc = useMemo(() => ({ name: acc.name, theme: acc.theme, style: acc.style }), [acc.name, acc.theme, acc.style]);
   const manual = acc.manualBBCode !== null && acc.manualBBCode !== undefined;
 
@@ -214,15 +224,21 @@ export default function Canvas() {
   return (
     <section className="canvas-pane">
       <div className="canvas-head">
+        <button className={"btn btn-sm btn-ghost panel-tog" + (leftShown ? " on" : "")} aria-pressed={leftShown} title={leftShown ? "Hide the Add / Images / Saved threads panel" : "Show the Add / Images / Saved threads panel"} onClick={() => togglePanel("left")}>
+          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="3.3" y="4.3" width="4.7" height="11.4" rx="1" fill="currentColor" opacity={leftShown ? 0.85 : 0.25} /></svg>
+        </button>
         <input className="title-input" placeholder="Thread title" value={acc.threadTitle || ""} onChange={e => st().setThreadTitle(e.target.value)} />
         <RegenTitle />
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <span className="hint">{acc.blocks.length ? `${acc.blocks.length} section${acc.blocks.length === 1 ? "" : "s"}` : ""}</span>
-          <button className={"btn btn-sm" + (inlineAll ? " btn-accent" : "")} title="Edit every section right on the post (no clicking section by section)" onClick={() => st().toggleInlineAll()}>✎ {inlineAll ? "Editing all" : "Edit all"}</button>
+          <span className="hint ch-count">{acc.blocks.length ? `${acc.blocks.length} section${acc.blocks.length === 1 ? "" : "s"}` : ""}</span>
+          <button className={"btn btn-sm" + (inlineAll ? " btn-accent" : "")} title="Edit every section right on the post (no clicking section by section)" onClick={() => st().toggleInlineAll()}>✎<span className="ch-lbl"> {inlineAll ? "Editing all" : "Edit all"}</span></button>
           <EmojiButton className="head-emoji" title="Insert an emoji or symbol where you're typing (post, side panel or BBCode)" />
           <ViewControls scrollRef={scrollRef} compact />
           <button className="btn btn-sm btn-ghost" title={previewTheme === "light" ? "Preview in dark mode" : "Preview in light mode"} onClick={() => st().togglePreviewTheme()}>{previewTheme === "light" ? "🌙" : "☀️"}</button>
-          <button className="btn btn-sm" onClick={() => { if (!acc.blocks.length || confirm("Start a new blank thread? Save the current one first if you want to keep it.")) st().newThread(); }}>＋ New thread</button>
+          <button className="btn btn-sm" onClick={() => { if (!acc.blocks.length || confirm("Start a new blank thread? Save the current one first if you want to keep it.")) st().newThread(); }} title="Start a new blank thread">＋<span className="ch-lbl"> New thread</span></button>
+          <button className={"btn btn-sm btn-ghost panel-tog" + (rightShown ? " on" : "")} aria-pressed={rightShown} title={rightShown ? "Hide the settings panel" : "Show the settings panel"} onClick={() => togglePanel("right")}>
+            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="12" y="4.3" width="4.7" height="11.4" rx="1" fill="currentColor" opacity={rightShown ? 0.85 : 0.25} /></svg>
+          </button>
         </div>
       </div>
       {manual && (

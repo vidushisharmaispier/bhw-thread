@@ -14,12 +14,12 @@ export default function PreviewModal() {
   return (
     <Modal title="👁 BHW Preview" className="full" closeOnBackdrop bodyStyle={{ padding: 0, flex: 1, overflow: "hidden" }}
       headRight={<>
-        <ViewControls scrollRef={scrollRef} />
+        <ViewControls scrollRef={scrollRef} name="preview" />
         <button className="btn btn-sm" onClick={() => st().togglePreviewTheme()}>{theme === "light" ? "🌙 Dark mode" : "☀️ Light mode"}</button>
         <button className="btn btn-sm btn-accent" onClick={() => st().openModal("export")}>Export BBCode</button>
       </>}>
       <div ref={scrollRef} className="preview-full-scroll" onClick={e => { const a = e.target.closest("a"); if (a && !a.closest(".bbWrapper")) e.preventDefault(); }}>
-        <ViewFrame scrollRef={scrollRef}>
+        <ViewFrame scrollRef={scrollRef} name="preview">
         <ThreadHead acc={acc} />
         <article className="bhw-post-card">
           <UserCell acc={acc} />

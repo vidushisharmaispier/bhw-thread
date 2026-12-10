@@ -7,6 +7,7 @@ import Canvas from "./components/Canvas.jsx";
 import RightPanel from "./components/RightPanel.jsx";
 import Toasts from "./components/Toasts.jsx";
 import NavRail from "./components/NavRail.jsx";
+import { useMedia, RIGHT_DRAWER_Q, LEFT_DRAWER_Q } from "./lib/useMedia.js";
 import Dashboard from "./components/pages/Dashboard.jsx";
 import Accounts from "./components/pages/Accounts.jsx";
 import SavedThreads from "./components/pages/SavedThreads.jsx";
@@ -110,6 +111,36 @@ function useCaptureListener() {
     return () => { clearInterval(ping); clearTimeout(stop); window.removeEventListener("message", onMsg); };
   }, [ready]);
 }
+// The Builder: Add/Images/Saved panel, the post, and section settings. On a laptop the panels get narrower
+// (and can be hidden); on smaller screens they slide over the post instead of taking a column.
+function Workspace() {
+  const panels = useStore(s => s.panels);
+  const drawer = useStore(s => s.drawer);
+  const selected = useStore(s => !!s.selectedId);
+  const rightNarrow = useMedia(RIGHT_DRAWER_Q);
+  const leftNarrow = useMedia(LEFT_DRAWER_Q);
+  useEffect(() => { // a drawer left open makes no sense once the panel has its own column again
+    const d = useStore.getState().drawer;
+    if ((d === "right" && !rightNarrow) || (d === "left" && !leftNarrow)) useStore.getState().setDrawer(null);
+  }, [rightNarrow, leftNarrow]);
+  useEffect(() => {
+    const onKey = e => { if (e.key === "Escape" && useStore.getState().drawer) useStore.getState().setDrawer(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const cls = ["workspace",
+    leftNarrow ? "left-drawer" + (drawer === "left" ? " left-open" : "") : (panels.left ? "" : "no-left"),
+    rightNarrow ? "right-drawer" + (drawer === "right" || selected ? " right-open" : "") : (panels.right ? "" : "no-right")
+  ].filter(Boolean).join(" ");
+  return (
+    <div className={cls}>
+      <LeftPanel />
+      <Canvas />
+      <RightPanel />
+    </div>
+  );
+}
+
 // /only for redeploy
 export default function App() {
   const ready = useStore(s => s.ready);
@@ -128,11 +159,7 @@ export default function App() {
       <div className="app-body">
         <NavRail />
         {view === "builder" && (
-          <div className="workspace">
-            <LeftPanel />
-            <Canvas />
-            <RightPanel />
-          </div>
+          <Workspace />
         )}
         {view === "dashboard" && <Dashboard />}
         {view === "research" && <Research />}
